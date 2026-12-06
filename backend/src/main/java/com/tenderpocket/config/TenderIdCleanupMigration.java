@@ -89,6 +89,10 @@ public class TenderIdCleanupMigration implements CommandLineRunner {
                     if (rows > 0) summary.append("\n  - ").append(e.getKey()).append(": ").append(rows);
                 }
                 conn.commit();
+                if (summary.length() > 0) {
+                    // These statements bypass JPA entity events: have the tender list read every tender again.
+                    com.tenderpocket.cache.DataVersion.tenderDataChanged();
+                }
                 System.out.println("[Tender ID Cleanup] " + (summary.length() == 0 ? "Nothing to fix." : "Done:" + summary));
             } catch (Exception e) {
                 conn.rollback();

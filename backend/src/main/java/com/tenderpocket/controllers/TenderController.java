@@ -331,8 +331,8 @@ public class TenderController {
         boolean canViewTpcPrice = WorkflowPermissions.allowed(userRole, VIEW_TPC_PRICE);
         boolean repositoryView = "repository".equalsIgnoreCase(view);
 
-        // Tenders come from the in-memory list snapshot (rebuilt after every change) instead of a
-        // full table read per request. Each item is already in list shape, with its status resolved
+        // Tenders come from the in-memory list snapshot (kept up to date with every tender change)
+        // instead of a full table read per request. Each item is already in list shape, with its status resolved
         // for todayIST. The rules below are the same ones this endpoint has always applied.
         List<TenderListSnapshot.Item> filtered = new ArrayList<>();
         for (TenderListSnapshot.Item item : tenderListSnapshot.items(todayIST)) {
@@ -505,7 +505,7 @@ public class TenderController {
         String filterScope = isExecutiveRole ? "executive:" + username
                 : "Specification Team".equalsIgnoreCase(userRole) ? "spec:" + username
                 : "all";
-        Map<String, List<String>> filterOptions = listFilterOptions.get(filterScope, com.tenderpocket.cache.DataVersion.tenderData(), () -> {
+        Map<String, List<String>> filterOptions = listFilterOptions.get(filterScope, com.tenderpocket.cache.DataVersion.tenders(), () -> {
             String scopedUser = filterScope.substring(filterScope.indexOf(':') + 1);
             List<String> locations = filterScope.startsWith("executive:")
                     ? tenderRepository.findUniqueLocationsByExecutive(scopedUser)

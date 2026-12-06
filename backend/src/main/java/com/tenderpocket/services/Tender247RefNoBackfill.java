@@ -53,8 +53,8 @@ public class Tender247RefNoBackfill {
                     notOnTender247++;
                 } else if (tenderRepository.fillMissingRefNo(tender.getId(), refNo, TenderClassifier.classify(refNo)) > 0) {
                     filled++;
-                    // A bulk update skips JPA entity events, so tell the read caches about it directly.
-                    com.tenderpocket.cache.DataVersion.tenderDataChanged();
+                    // A JPQL update skips JPA entity events, so tell the read caches which tender changed.
+                    com.tenderpocket.cache.DataVersion.tenderChanged(tender.getId());
                 }
             } catch (Exception e) {
                 failed++;
