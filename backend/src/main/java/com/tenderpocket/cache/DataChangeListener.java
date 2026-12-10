@@ -20,7 +20,9 @@ public class DataChangeListener {
         if (entity instanceof User) {
             DataVersion.usersChangedAfterCommit();
         } else {
-            DataVersion.tenderDataChangedAfterCommit(entity instanceof Tender || entity instanceof TenderApprovalRequest);
+            // Only a tender row changes the tender list; approval requests and comments are not in it.
+            String tenderId = entity instanceof Tender tender ? tender.getId() : null;
+            DataVersion.tenderDataChangedAfterCommit(tenderId, entity instanceof Tender || entity instanceof TenderApprovalRequest);
         }
     }
 }

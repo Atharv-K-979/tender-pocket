@@ -109,6 +109,8 @@ public class TenderControllerTest {
         tender4.setTpcPurchasePrice(0.0);
 
         when(tenderRepository.findAll()).thenReturn(List.of(tender1, tender2, tender3, tender4));
+        // The list snapshot reads every tender in batches, in ID order.
+        when(tenderRepository.findListBatch(org.mockito.ArgumentMatchers.any())).thenReturn(List.of(tender1, tender2, tender3, tender4));
         when(tenderRepository.findByMisExecutive("exec1")).thenReturn(List.of(tender1));
         when(tenderRepository.findByMisExecutive("exec2")).thenReturn(List.of(tender2));
         when(tenderRepository.findById("T1")).thenReturn(Optional.of(tender1));

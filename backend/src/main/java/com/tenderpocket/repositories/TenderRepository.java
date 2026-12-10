@@ -18,6 +18,17 @@ import java.util.Optional;
 @Repository
 public interface TenderRepository extends JpaRepository<Tender, String> {
 
+    /**
+     * The tender list reads every tender in batches, in ID order, so that it never holds all full rows
+     * in memory at once (see TenderListSnapshot). This is the first batch.
+     */
+    @Query("SELECT t FROM Tender t ORDER BY t.id ASC")
+    List<Tender> findListBatch(Pageable batch);
+
+    /** The next batch of the tender list: the tenders after the last ID of the previous batch. */
+    @Query("SELECT t FROM Tender t WHERE t.id > :afterId ORDER BY t.id ASC")
+    List<Tender> findListBatchAfter(@Param("afterId") String afterId, Pageable batch);
+
     @Query("SELECT t FROM Tender t WHERE LOWER(t.source) = 'tender247' AND t.sourceId IS NOT NULL")
     List<Tender> findTender247WithT247Id();
 
