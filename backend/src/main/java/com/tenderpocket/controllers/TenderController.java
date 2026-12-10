@@ -654,6 +654,73 @@ public class TenderController {
         return ResponseEntity.ok(response);
     }
 
+    /**
+     * Work Summary's assignments: the numbers over every assigned tender plus one page of the flat
+     * table, or the groups of the grouped views (each with at most {@code groupLimit} tenders). The
+     * list filters select the same tenders as the tender list does (Admin asks for status=Participating).
+     */
+    @GetMapping("/assignments")
+    public ResponseEntity<?> getAssignments(
+            @RequestHeader(value = "x-user-role", required = false, defaultValue = "Admin") String userRole,
+            @RequestHeader(value = "x-user-username", required = false, defaultValue = "admin") String username,
+            @RequestParam(value = "search", required = false) String search,
+            @RequestParam(value = "status", required = false) String status,
+            @RequestParam(value = "location", required = false) String location,
+            @RequestParam(value = "sector", required = false) String sector,
+            @RequestParam(value = "mis_executive", required = false) String misExecutive,
+            @RequestParam(value = "sortBy", required = false, defaultValue = "scraped_at") String sortBy,
+            @RequestParam(value = "order", required = false, defaultValue = "desc") String order,
+            @RequestParam(value = "q", required = false) String query,
+            @RequestParam(value = "groupBy", required = false, defaultValue = "flat") String groupBy,
+            @RequestParam(value = "sortField", required = false, defaultValue = "assigned_at") String sortField,
+            @RequestParam(value = "sortOrder", required = false, defaultValue = "desc") String sortOrder,
+            @RequestParam(value = "page", required = false, defaultValue = "1") int page,
+            @RequestParam(value = "limit", required = false, defaultValue = "10") int limit,
+            @RequestParam(value = "groupLimit", required = false, defaultValue = "100") int groupLimit) {
+
+        if (!WorkflowPermissions.allowed(VIEW_TENDERS)) return WorkflowPermissions.denied();
+        userRole = resolveUserRole(userRole);
+        username = resolveUsername(username);
+        String todayIST = java.time.ZonedDateTime.now(java.time.ZoneId.of("Asia/Kolkata")).toLocalDate().toString();
+        boolean canViewTpcPrice = WorkflowPermissions.allowed(userRole, VIEW_TPC_PRICE);
+
+        List<TenderListSnapshot.Item> assigned = com.tenderpocket.utils.AssignmentSummary.assigned(listItems(userRole, username,
+                todayIST, search, status, location, sector, misExecutive, null, null, null, false, sortBy, order));
+        com.tenderpocket.utils.AssignmentSummary.Numbers numbers =
+                com.tenderpocket.utils.AssignmentSummary.numbers(assigned, System.currentTimeMillis());
+        List<TenderListSnapshot.Item> matching = com.tenderpocket.utils.AssignmentSummary.search(assigned, query);
+
+        Map<String, Object> response = new LinkedHashMap<>();
+        response.put("success", true);
+        Map<String, Object> summary = new LinkedHashMap<>();
+        summary.put("totalAssigned", numbers.totalAssigned());
+        summary.put("topAssigner", numbers.topAssigner());
+        summary.put("topAssignerCount", numbers.topAssignerCount());
+        summary.put("staleCount", numbers.staleCount());
+        summary.put("activeExecutives", numbers.activeExecutives());
+        response.put("summary", summary);
+        response.put("total", matching.size());
+        if ("executive".equals(groupBy) || "assigner".equals(groupBy)) {
+            List<Map<String, Object>> groups = new ArrayList<>();
+            for (com.tenderpocket.utils.AssignmentSummary.Group group : com.tenderpocket.utils.AssignmentSummary.groups(
+                    matching, "executive".equals(groupBy), Math.min(Math.max(groupLimit, 1), 500))) {
+                Map<String, Object> entry = new LinkedHashMap<>();
+                entry.put("name", group.name());
+                entry.put("count", group.count());
+                entry.put("items", group.items());
+                groups.add(entry);
+            }
+            response.put("groups", groups);
+        } else {
+            List<TenderListSnapshot.Item> sorted = com.tenderpocket.utils.AssignmentSummary.sorted(matching, sortField, sortOrder);
+            int size = Math.min(Math.max(limit, 1), 200);
+            int from = (int) Math.min((long) (Math.max(page, 1) - 1) * size, sorted.size());
+            int to = Math.min(from + size, sorted.size());
+            response.put("tenders", responseTenders(sorted.subList(from, to), canViewTpcPrice));
+        }
+        return ResponseEntity.ok(response);
+    }
+
     /** "Corrigendum Alerts Only" in the Tender Repository: a corrigendum flag, or a note mentioning one. */
     private static boolean isCorrigendumAlert(Tender t) {
         return "Yes".equals(t.getCorrigendumRemark())

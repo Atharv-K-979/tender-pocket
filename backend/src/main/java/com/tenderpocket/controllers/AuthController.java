@@ -1,6 +1,7 @@
 package com.tenderpocket.controllers;
 
 import com.tenderpocket.cache.DataVersion;
+import com.tenderpocket.cache.TenderListSnapshot;
 import com.tenderpocket.cache.TtlCache;
 import com.tenderpocket.config.WorkflowPermissions;
 import static com.tenderpocket.config.WorkflowPermissions.Action.*;
@@ -36,6 +37,9 @@ public class AuthController {
 
     @Autowired
     private TenderRepository tenderRepository;
+
+    @Autowired
+    private TenderListSnapshot tenderListSnapshot;
 
     @Autowired
     private ActivityLogRepository activityLogRepository;
@@ -163,13 +167,13 @@ public class AuthController {
 
         String todayIST = java.time.ZonedDateTime.now(java.time.ZoneId.of("Asia/Kolkata")).toLocalDate().toString(); // YYYY-MM-DD
 
-        // Bulk load all tenders and group by MIS Executive in memory (1 query instead of N+1)
-        List<Tender> allTenders = tenderRepository.findAll();
-        Map<String, List<Tender>> tendersByExec = new HashMap<>();
-        for (Tender t : allTenders) {
-            String exec = t.getMisExecutive();
+        // Tenders grouped by executive from the in-memory tender list (no read of the whole table).
+        // The status rules below use each tender's status as stored, as they did on the table rows.
+        Map<String, List<TenderListSnapshot.Item>> tendersByExec = new HashMap<>();
+        for (TenderListSnapshot.Item item : tenderListSnapshot.items(todayIST)) {
+            String exec = item.tender().getMisExecutive();
             if (exec != null && !exec.isEmpty()) {
-                tendersByExec.computeIfAbsent(exec, k -> new ArrayList<>()).add(t);
+                tendersByExec.computeIfAbsent(exec, k -> new ArrayList<>()).add(item);
             }
         }
 
@@ -180,7 +184,7 @@ public class AuthController {
             uMap.put("email", user.getEmail() != null ? user.getEmail() : "");
 
             if ("MIS Executive".equalsIgnoreCase(user.getRole()) || "Tender Executive".equalsIgnoreCase(user.getRole())) {
-                List<Tender> tenders = tendersByExec.getOrDefault(user.getUsername(), Collections.emptyList());
+                List<TenderListSnapshot.Item> tenders = tendersByExec.getOrDefault(user.getUsername(), Collections.emptyList());
                 
                 int live = 0;
                 int inProgress = 0;
@@ -189,8 +193,9 @@ public class AuthController {
                 int won = 0;
                 int lost = 0;
 
-                for (Tender t : tenders) {
-                    String status = resolveTenderStatus(t, todayIST);
+                for (TenderListSnapshot.Item item : tenders) {
+                    Tender t = item.tender();
+                    String status = resolveTenderStatus(item.storedStatus(), t.getDueDate(), t.getPublishDate(), todayIST);
                     switch (status) {
                         case "New": live++; break;
                         case "Participating": inProgress++; break;
@@ -442,27 +447,27 @@ public class AuthController {
         return ResponseEntity.ok(Map.of("success", true, "specTeam", result));
     }
 
-    private String resolveTenderStatus(Tender t, String todayIST) {
-        boolean hasPassedDueDate = t.getDueDate() != null && t.getDueDate().split(" ")[0].compareTo(todayIST) < 0;
+    private static String resolveTenderStatus(String status, String dueDate, String publishDate, String todayIST) {
+        boolean hasPassedDueDate = dueDate != null && dueDate.split(" ")[0].compareTo(todayIST) < 0;
 
-        if ("Awarded".equalsIgnoreCase(t.getStatus())) return "Won";
-        if ("Not Awarded".equalsIgnoreCase(t.getStatus())) return "Lost";
-        if ("Filed".equalsIgnoreCase(t.getStatus())) return "Submitted";
+        if ("Awarded".equalsIgnoreCase(status)) return "Won";
+        if ("Not Awarded".equalsIgnoreCase(status)) return "Lost";
+        if ("Filed".equalsIgnoreCase(status)) return "Submitted";
 
         if (hasPassedDueDate) {
-            if ("Not Participating".equalsIgnoreCase(t.getStatus())) return "Missed Opportunity";
-            if ("Issued".equalsIgnoreCase(t.getStatus()) || "Participating".equalsIgnoreCase(t.getStatus()) || t.getStatus() == null) {
+            if ("Not Participating".equalsIgnoreCase(status)) return "Missed Opportunity";
+            if ("Issued".equalsIgnoreCase(status) || "Participating".equalsIgnoreCase(status) || status == null) {
                 return "Missed Deadline";
             }
         }
 
-        if ("Not Participating".equalsIgnoreCase(t.getStatus())) return "Not Participating";
-        if ("Participating".equalsIgnoreCase(t.getStatus())) return "Participating";
+        if ("Not Participating".equalsIgnoreCase(status)) return "Not Participating";
+        if ("Participating".equalsIgnoreCase(status)) return "Participating";
 
         // Check if lapsed (scraped/published for >3 days without action)
-        if (t.getPublishDate() != null && !"N/A".equals(t.getPublishDate())) {
+        if (publishDate != null && !"N/A".equals(publishDate)) {
             try {
-                LocalDate pub = LocalDate.parse(t.getPublishDate());
+                LocalDate pub = LocalDate.parse(publishDate);
                 long diff = ChronoUnit.DAYS.between(pub, LocalDate.now());
                 if (diff > 3) return "Lapsed";
             } catch (Exception e) {}

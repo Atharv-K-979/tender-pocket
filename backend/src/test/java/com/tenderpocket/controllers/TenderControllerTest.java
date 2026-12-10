@@ -1820,4 +1820,23 @@ public class TenderControllerTest {
         assertNull(tenders.get(0).getTpcPurchasePrice(), "the TPC price stays hidden from executives");
         assertEquals(50000.0, tender1.getTpcPurchasePrice(), "hidden on a copy, not on the shared list");
     }
+
+    @Test
+    void workSummaryGetsItsNumbersAndOnlyThePageItShows() {
+        authenticate("admin", "Admin");
+
+        Map<?, ?> flat = (Map<?, ?>) tenderController.getAssignments("Admin", "admin", null, null, null, null, null,
+                "scraped_at", "desc", "", "flat", "id", "asc", 1, 1, 100).getBody();
+        Map<?, ?> summary = (Map<?, ?>) flat.get("summary");
+        assertEquals(2, summary.get("totalAssigned"));
+        assertEquals(2, summary.get("activeExecutives"));
+        assertEquals(2, flat.get("total"));
+        assertEquals(List.of("T1"), ((List<Tender>) flat.get("tenders")).stream().map(Tender::getId).toList());
+
+        Map<?, ?> grouped = (Map<?, ?>) tenderController.getAssignments("Admin", "admin", null, null, null, null, null,
+                "scraped_at", "desc", "", "executive", "assigned_at", "desc", 1, 10, 100).getBody();
+        List<Map<?, ?>> groups = (List<Map<?, ?>>) grouped.get("groups");
+        assertEquals(2, groups.size());
+        assertNull(grouped.get("tenders"), "the grouped views send no flat page");
+    }
 }

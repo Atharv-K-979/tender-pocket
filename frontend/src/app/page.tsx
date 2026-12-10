@@ -82,19 +82,16 @@ import { classifyByRefNo, getClassificationDisplay, getClassificationLabel, getS
 /** Background refresh of the open tab (the server answers "no change" when nothing changed). */
 const DASHBOARD_REFRESH_MS = 30_000;
 
-/**
- * Work Summary's assigned tenders in one list answer. The same answer gives the same array, so
- * applying an unchanged answer again re-renders nothing.
- */
-const assignedTendersByAnswer = new WeakMap<object, Tender[]>();
-function assignedTendersOf(answer: { tenders: Tender[] }): Tender[] {
-  let assigned = assignedTendersByAnswer.get(answer);
-  if (!assigned) {
-    assigned = answer.tenders.filter((t: any) => t.mis_executive);
-    assignedTendersByAnswer.set(answer, assigned);
-  }
-  return assigned;
+/** Work Summary's assignments as the server sends them: the numbers, plus the page or groups shown. */
+interface AssignmentAnswer {
+  summary: { totalAssigned: number; topAssigner: string; topAssignerCount: number; staleCount: number; activeExecutives: number };
+  total: number;
+  tenders?: Tender[];
+  groups?: { name: string; count: number; items: Tender[] }[];
 }
+
+/** Tenders listed in each Work Summary group card; the rest are counted. */
+const ASSIGNMENT_GROUP_LIMIT = 100;
 
 type TabType = 'dashboard' | 'status' | 'tenders' | 'analytics' | 'settings' | 'audit' | 'team' | 'work-summary' | 'approvals' | 'company-docs';
 
@@ -355,7 +352,7 @@ export default function Dashboard() {
   const [listReady, setListReady] = useState({ desk: false, repo: false, full: false });
   // The Status tab loads its own counts and page from the server; this goes up to make it load again.
   const [statusBoardReload, setStatusBoardReload] = useState(0);
-  const [allAssignedTenders, setAllAssignedTenders] = useState<Tender[]>([]);
+  const [assignmentAnswer, setAssignmentAnswer] = useState<AssignmentAnswer | null>(null);
   const [filters, setFilters] = useState({ locations: [] as string[], sectors: [] as string[] });
   const [analytics, setAnalytics] = useState<any>(null);
   const [pendingApprovalsCount, setPendingApprovalsCount] = useState(0);
@@ -1026,24 +1023,52 @@ export default function Dashboard() {
   };
 
   /**
-   * Work Summary's assignment list. Admin: tenders currently Participating (what the background
-   * refresh always loaded for Admin); MIS Team: the tenders matching the current filters.
+   * Work Summary's assignments: the numbers over every assigned tender, plus the page of the flat
+   * table or the groups of the grouped views. Admin: tenders currently Participating; MIS Team: the
+   * tenders matching the current filters. The search, view, sort and page are read when it is sent.
    */
+  const assignQueryRef = useRef({ assignSearchQuery, assignmentGroupBy, assignSortField, assignSortOrder, assignPage, assignLimit });
+  useEffect(() => {
+    assignQueryRef.current = { assignSearchQuery, assignmentGroupBy, assignSortField, assignSortOrder, assignPage, assignLimit };
+  });
+  const assignmentRequestSeq = useRef(0);
   const fetchAssignedTenders = async () => {
     const epoch = sessionEpochRef.current;
+    const seq = ++assignmentRequestSeq.current;
     try {
-      const url = currentUser?.role === 'Admin'
-        ? '/api/tenders?status=Participating'
-        : `/api/tenders?${buildListParams().toString()}`;
-      const result = await fetchJsonWithEtag<any>(fetchWithAuth, url, responseCacheKey());
+      const params = currentUser?.role === 'Admin' ? new URLSearchParams({ status: 'Participating' }) : buildListParams();
+      const query = assignQueryRef.current;
+      params.set('q', query.assignSearchQuery);
+      params.set('groupBy', query.assignmentGroupBy);
+      params.set('sortField', query.assignSortField);
+      params.set('sortOrder', query.assignSortOrder);
+      params.set('page', String(query.assignPage));
+      params.set('limit', String(query.assignLimit));
+      params.set('groupLimit', String(ASSIGNMENT_GROUP_LIMIT));
+      const result = await fetchJsonWithEtag<AssignmentAnswer & { success?: boolean }>(fetchWithAuth, `/api/tenders/assignments?${params.toString()}`, responseCacheKey());
       if (epoch !== sessionEpochRef.current) return; // signed out meanwhile
-      if (result.ok && result.data?.success && result.data.tenders) {
-        setAllAssignedTenders(assignedTendersOf(result.data));
+      if (seq !== assignmentRequestSeq.current) return; // a newer request was sent meanwhile
+      if (result.ok && result.data?.success && result.data.summary) {
+        setAssignmentAnswer(result.data);
       }
     } catch (e) {
       console.error('Failed to fetch assignments list:', e);
     }
   };
+
+  // Load the assignments again when Work Summary's search, view, sort or page change (typing waits 300 ms).
+  const lastAssignSearchRef = useRef(assignSearchQuery);
+  useEffect(() => {
+    const searchChanged = lastAssignSearchRef.current !== assignSearchQuery;
+    lastAssignSearchRef.current = assignSearchQuery;
+    if (activeTab !== 'work-summary' || !(currentUser?.role === 'Admin' || currentUser?.role === 'MIS Team')) return;
+    const timer = setTimeout(() => {
+      fetchAssignedTenders();
+    }, searchChanged ? 300 : 0);
+    return () => clearTimeout(timer);
+    // Opening the tab loads the assignments already (the tab effect); only these changes load them again.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [assignSearchQuery, assignmentGroupBy, assignSortField, assignSortOrder, assignPage, assignLimit]);
 
   const fetchAnalytics = async () => {
     const epoch = sessionEpochRef.current;
@@ -1253,7 +1278,7 @@ export default function Dashboard() {
       setRepoTenders([]);
       setRepoTotal(0);
       setListReady({ desk: false, repo: false, full: false });
-      setAllAssignedTenders([]);
+      setAssignmentAnswer(null);
       setAnalytics(null);
       setExecStats([]);
       setFilters({ locations: [], sectors: [] });
@@ -2661,54 +2686,12 @@ export default function Dashboard() {
 
   const processedEmails = analytics?.metrics?.totalEmails || 0;
 
-  const assignedTenders = allAssignedTenders;
-
-  // Grouping helper by executive
-  const assignmentsByExecutive: Record<string, typeof tenders> = {};
-  // Grouping helper by assigner
-  const assignmentsByAssigner: Record<string, typeof tenders> = {};
-  
-  let staleCount = 0;
-  const assignerCounts: Record<string, number> = {};
-
-  assignedTenders.forEach(t => {
-    // Executive grouping
-    const exec = t.mis_executive || 'Unassigned';
-    if (!assignmentsByExecutive[exec]) {
-      assignmentsByExecutive[exec] = [];
-    }
-    assignmentsByExecutive[exec].push(t);
-
-    // Assigner grouping
-    const assigner = t.assigned_by || 'System/Default';
-    if (!assignmentsByAssigner[assigner]) {
-      assignmentsByAssigner[assigner] = [];
-    }
-    assignmentsByAssigner[assigner].push(t);
-
-    // Count assigner totals
-    assignerCounts[assigner] = (assignerCounts[assigner] || 0) + 1;
-
-    // Check staleness (Assigned more than 3 days ago and status is 'New')
-    if (t.status === 'New' && t.assigned_at) {
-      const assignedDate = new Date(t.assigned_at);
-      const diffTime = Math.abs(new Date().getTime() - assignedDate.getTime());
-      const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
-      if (diffDays > 3) {
-        staleCount++;
-      }
-    }
-  });
-
-  // Find top assigner
-  let topAssigner = 'None';
-  let maxAssignments = 0;
-  Object.entries(assignerCounts).forEach(([assigner, count]) => {
-    if (count > maxAssignments) {
-      maxAssignments = count;
-      topAssigner = assigner;
-    }
-  });
+  // Work Summary's numbers, counted by the server over every assigned tender
+  const totalAssignedCount = assignmentAnswer?.summary.totalAssigned ?? 0;
+  const topAssigner = assignmentAnswer?.summary.topAssigner ?? 'None';
+  const maxAssignments = assignmentAnswer?.summary.topAssignerCount ?? 0;
+  const staleCount = assignmentAnswer?.summary.staleCount ?? 0;
+  const activeExecutiveCount = assignmentAnswer?.summary.activeExecutives ?? 0;
 
   const isAssignmentStale = (tender: any) => {
     if (tender.status !== 'New' || !tender.assigned_at) return false;
@@ -5134,7 +5117,7 @@ export default function Dashboard() {
                     </div>
                     <div>
                       <div style={{ fontSize: '12px', color: 'var(--text-muted)', fontWeight: '600', textTransform: 'uppercase', letterSpacing: '0.5px' }}>Total Assigned</div>
-                      <div style={{ fontSize: '24px', fontWeight: '800', color: 'var(--text-primary)', marginTop: '2px' }}>{assignedTenders.length}</div>
+                      <div style={{ fontSize: '24px', fontWeight: '800', color: 'var(--text-primary)', marginTop: '2px' }}>{totalAssignedCount}</div>
                     </div>
                   </div>
 
@@ -5170,7 +5153,7 @@ export default function Dashboard() {
                     <div>
                       <div style={{ fontSize: '12px', color: 'var(--text-muted)', fontWeight: '600', textTransform: 'uppercase', letterSpacing: '0.5px' }}>Executives Active</div>
                       <div style={{ fontSize: '24px', fontWeight: '800', color: 'var(--text-primary)', marginTop: '2px' }}>
-                        {Object.keys(assignmentsByExecutive).filter(k => k !== 'Unassigned').length}
+                        {activeExecutiveCount}
                       </div>
                     </div>
                   </div>
@@ -5721,65 +5704,15 @@ export default function Dashboard() {
                       </div>
                     </div>
 
-                    {assignedTenders.length === 0 ? (
+                    {totalAssignedCount === 0 ? (
                       <p style={{ color: 'var(--text-secondary)', fontSize: '14px', textAlign: 'center', padding: '40px 0' }}>No active assignments mapped.</p>
                     ) : (() => {
-                      const filteredTenders = assignedTenders.filter(t => {
-                        const q = assignSearchQuery.toLowerCase();
-                        const idStr = String(t.id).toLowerCase();
-                        const titleStr = (t.title || '').toLowerCase();
-                        const prodStr = (t.product_name_as_per_tender || '').toLowerCase();
-                        const execStr = (t.mis_executive || '').toLowerCase();
-                        const assignerStr = (t.assigned_by || 'system').toLowerCase();
-                        return idStr.includes(q) || titleStr.includes(q) || prodStr.includes(q) || execStr.includes(q) || assignerStr.includes(q);
-                      });
-
-                      // Sorting for Flat Table
-                      const sortedTenders = [...filteredTenders].sort((a, b) => {
-                        let valA: any = a[assignSortField];
-                        let valB: any = b[assignSortField];
-
-                        if (assignSortField === 'title') {
-                          valA = (a.product_name_as_per_tender || a.title || '').toLowerCase();
-                          valB = (b.product_name_as_per_tender || b.title || '').toLowerCase();
-                        } else if (assignSortField === 'mis_executive') {
-                          valA = (a.mis_executive || '').toLowerCase();
-                          valB = (b.mis_executive || '').toLowerCase();
-                        } else if (assignSortField === 'assigned_by') {
-                          valA = (a.assigned_by || 'system').toLowerCase();
-                          valB = (b.assigned_by || 'system').toLowerCase();
-                        } else if (assignSortField === 'id') {
-                          valA = a.id;
-                          valB = b.id;
-                        } else {
-                          valA = a.assigned_at ? new Date(a.assigned_at).getTime() : 0;
-                          valB = b.assigned_at ? new Date(b.assigned_at).getTime() : 0;
-                        }
-
-                        if (valA < valB) return assignSortOrder === 'asc' ? -1 : 1;
-                        if (valA > valB) return assignSortOrder === 'asc' ? 1 : -1;
-                        return 0;
-                      });
-
-                      // Paginate for Flat Table
-                      const totalAssigns = sortedTenders.length;
+                      // The server searches, sorts and pages the assignments; it sends the page or the groups shown.
+                      const totalAssigns = assignmentAnswer?.total ?? 0;
                       const totalAssignPages = Math.ceil(totalAssigns / assignLimit) || 1;
                       const startAssignIndex = (assignPage - 1) * assignLimit;
-                      const paginatedTenders = sortedTenders.slice(startAssignIndex, startAssignIndex + assignLimit);
-
-                      // Re-group filtered items for Card Views
-                      const filteredExecGroup: Record<string, typeof assignedTenders> = {};
-                      const filteredAssignerGroup: Record<string, typeof assignedTenders> = {};
-
-                      filteredTenders.forEach(t => {
-                        const exec = t.mis_executive || 'Unassigned';
-                        filteredExecGroup[exec] = filteredExecGroup[exec] || [];
-                        filteredExecGroup[exec].push(t);
-
-                        const assigner = t.assigned_by || 'system';
-                        filteredAssignerGroup[assigner] = filteredAssignerGroup[assigner] || [];
-                        filteredAssignerGroup[assigner].push(t);
-                      });
+                      const paginatedTenders = assignmentAnswer?.tenders ?? [];
+                      const assignmentGroups = assignmentAnswer?.groups ?? [];
 
                       const renderAssignSortHeader = (label: string, field: typeof assignSortField, textAlign: 'left' | 'center' = 'left') => {
                         const isCurrent = assignSortField === field;
@@ -5856,7 +5789,7 @@ export default function Dashboard() {
                             )}
                           </div>
 
-                          {filteredTenders.length === 0 ? (
+                          {totalAssigns === 0 ? (
                             <p style={{ color: 'var(--text-secondary)', fontSize: '14px', textAlign: 'center', padding: '40px 0' }}>No active assignments matching search filter.</p>
                           ) : assignmentGroupBy === 'flat' ? (
                             /* FLAT TABLE VIEW */
@@ -5991,7 +5924,7 @@ export default function Dashboard() {
                           ) : assignmentGroupBy === 'executive' ? (
                             /* GROUP BY EXECUTIVE VIEW */
                             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: '20px' }}>
-                              {Object.entries(filteredExecGroup).map(([exec, items]) => (
+                              {assignmentGroups.map(({ name: exec, count, items }) => (
                                 <div key={exec} className="card" style={{ padding: '18px', borderRadius: '10px', background: 'var(--bg-card)', border: '1px solid var(--border-color)', display: 'flex', flexDirection: 'column' }}>
                                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid var(--border-color)', paddingBottom: '10px', marginBottom: '12px' }}>
                                     <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
@@ -5999,7 +5932,7 @@ export default function Dashboard() {
                                       <span style={{ fontWeight: '700', fontSize: '15px', color: 'var(--text-primary)' }}>{exec}</span>
                                     </div>
                                     <span style={{ fontSize: '11px', fontWeight: 'bold', padding: '2px 8px', borderRadius: '10px', backgroundColor: 'rgba(99, 102, 241, 0.15)', color: '#818cf8' }}>
-                                      {items.length} Tenders
+                                      {count} Tenders
                                     </span>
                                   </div>
                                   <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', maxHeight: '350px', overflowY: 'auto' }}>
@@ -6048,6 +5981,11 @@ export default function Dashboard() {
                                         </div>
                                       </div>
                                     ))}
+                                    {count > items.length && (
+                                      <div style={{ fontSize: '11px', color: 'var(--text-muted)', textAlign: 'center', padding: '4px 0' }}>
+                                        Showing {items.length} of {count}. Use search or the Flat Table to see the rest.
+                                      </div>
+                                    )}
                                   </div>
                                 </div>
                               ))}
@@ -6055,7 +5993,7 @@ export default function Dashboard() {
                           ) : (
                             /* GROUP BY ASSIGNER VIEW */
                             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: '20px' }}>
-                              {Object.entries(filteredAssignerGroup).map(([assigner, items]) => (
+                              {assignmentGroups.map(({ name: assigner, count, items }) => (
                                 <div key={assigner} className="card" style={{ padding: '18px', borderRadius: '10px', background: 'rgba(255, 255, 255, 0.01)', border: '1px solid rgba(255, 255, 255, 0.04)', display: 'flex', flexDirection: 'column' }}>
                                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid rgba(255,255,255,0.05)', paddingBottom: '10px', marginBottom: '12px' }}>
                                     <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
@@ -6063,7 +6001,7 @@ export default function Dashboard() {
                                       <span style={{ fontWeight: '700', fontSize: '15px', color: 'var(--text-primary)', textTransform: 'capitalize' }}>{assigner}</span>
                                     </div>
                                     <span style={{ fontSize: '11px', fontWeight: 'bold', padding: '2px 8px', borderRadius: '10px', backgroundColor: 'rgba(16, 185, 129, 0.15)', color: 'var(--accent-green)' }}>
-                                      {items.length} Assigned
+                                      {count} Assigned
                                     </span>
                                   </div>
                                   <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', maxHeight: '350px', overflowY: 'auto' }}>
@@ -6112,6 +6050,11 @@ export default function Dashboard() {
                                         </div>
                                       </div>
                                     ))}
+                                    {count > items.length && (
+                                      <div style={{ fontSize: '11px', color: 'var(--text-muted)', textAlign: 'center', padding: '4px 0' }}>
+                                        Showing {items.length} of {count}. Use search or the Flat Table to see the rest.
+                                      </div>
+                                    )}
                                   </div>
                                 </div>
                               ))}
