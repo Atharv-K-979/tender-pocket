@@ -1805,4 +1805,19 @@ public class TenderControllerTest {
         List<Tender> tenders = (List<Tender>) listAsAdmin("scraped_at", "desc", null, null, null, null).get("tenders");
         assertEquals("Renamed tender", tenders.stream().filter(t -> "T1".equals(t.getId())).findFirst().orElseThrow().getTitle());
     }
+
+    @Test
+    void theStatusBoardCountsAndPagesTheTendersTheCallerMaySee() {
+        authenticate("exec1", "Tender Executive");
+
+        ResponseEntity<?> response = tenderController.getStatusBoard("Tender Executive", "exec1", null, null, null, null, null,
+                "scraped_at", "desc", null, "", "ALL", "", "", "due_date", "asc", 1, 20);
+        Map<?, ?> body = (Map<?, ?>) response.getBody();
+        assertEquals(1, ((Map<?, ?>) body.get("counts")).get("TOTAL"), "an executive sees only their own tenders");
+        assertEquals(1, body.get("total"));
+        List<Tender> tenders = (List<Tender>) body.get("tenders");
+        assertEquals("T1", tenders.get(0).getId());
+        assertNull(tenders.get(0).getTpcPurchasePrice(), "the TPC price stays hidden from executives");
+        assertEquals(50000.0, tender1.getTpcPurchasePrice(), "hidden on a copy, not on the shared list");
+    }
 }

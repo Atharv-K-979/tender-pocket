@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import {
   FileText,
   Search,
@@ -32,14 +32,28 @@ import {
   Users,
   Package,
   Check,
-  BookOpen
+  BookOpen,
+  Loader2
 } from 'lucide-react';
 import { Tender } from '@/lib/db';
-import { PIPELINE_STEPS, isBrochurePending, resolveTenderStageDetails } from '@/lib/tenderStatus';
+import { PIPELINE_STEPS, resolveTenderStageDetails } from '@/lib/tenderStatus';
 import { getClassificationDisplay, getSourceBadgeLabel } from '@/lib/tenderClassification';
 
-interface StatusDashboardProps {
+/** The server's answer for the board: every card's count and the requested page of tenders. */
+interface StatusBoardAnswer {
+  counts: Record<string, number>;
+  actionRequired: number;
+  total: number;
+  page: number;
+  totalPages: number;
   tenders: Tender[];
+}
+
+interface StatusDashboardProps {
+  /** The tender list filters (search, status, location, sector, sort, executive) as a query string. */
+  listQuery: string;
+  /** Goes up whenever the page refreshes its data: the board loads again. */
+  reloadKey: number;
   currentUser: { username: string; role: string } | null;
   executives: string[];
   openTenderDetails: (tender: Tender) => void;
@@ -53,7 +67,8 @@ interface StatusDashboardProps {
 }
 
 export default function StatusDashboard({
-  tenders,
+  listQuery,
+  reloadKey,
   currentUser,
   executives,
   openTenderDetails,
@@ -88,6 +103,40 @@ export default function StatusDashboard({
     setCurrentPage(1);
   }, [searchQuery, urgencyFilter, selectedCardKey, categoryFilter, executiveFilter, sortBy, sortOrder]);
 
+  // The server counts the cards and sends only the page shown. Changes that come together (opening
+  // the tab, a filter and the page reset it causes) load once; typing in the search box waits 300 ms.
+  const [board, setBoard] = useState<StatusBoardAnswer | null>(null);
+  const boardRequestSeq = useRef(0);
+  const lastBoardSearch = useRef(searchQuery);
+  useEffect(() => {
+    const searchChanged = lastBoardSearch.current !== searchQuery;
+    lastBoardSearch.current = searchQuery;
+    const params = new URLSearchParams(listQuery);
+    params.set('card', selectedCardKey);
+    params.set('category', categoryFilter);
+    params.set('executive', executiveFilter || '');
+    params.set('q', searchQuery);
+    params.set('urgency', urgencyFilter);
+    params.set('boardSort', sortBy);
+    params.set('boardOrder', sortOrder);
+    params.set('page', String(currentPage));
+    params.set('limit', String(pageSize));
+    const timer = setTimeout(async () => {
+      const seq = ++boardRequestSeq.current;
+      try {
+        const res = await fetchWithAuth(`/api/tenders/status-board?${params.toString()}`);
+        if (!res.ok) throw new Error(`Status board request failed: ${res.status}`);
+        const data = await res.json();
+        if (seq !== boardRequestSeq.current || !data?.success) return; // a newer request was sent meanwhile
+        setBoard(data);
+        if (data.page < currentPage) setCurrentPage(data.page); // fewer pages now: show the last one
+      } catch (e) {
+        console.error(e);
+      }
+    }, searchChanged ? 300 : 50);
+    return () => clearTimeout(timer);
+  }, [reloadKey, listQuery, selectedCardKey, categoryFilter, executiveFilter, searchQuery, urgencyFilter, sortBy, sortOrder, currentPage, pageSize, fetchWithAuth]);
+
   // Today in IST
   const todayIST = useMemo(() => {
     const options = { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit' };
@@ -111,15 +160,9 @@ export default function StatusDashboard({
     return d;
   }, [parsedToday]);
 
-  // Scope tenders by Executive if selected
-  const scopedTenders = useMemo(() => {
-    if (!executiveFilter) return tenders;
-    return tenders.filter(t => t.mis_executive === executiveFilter);
-  }, [tenders, executiveFilter]);
-
-  // Process all tenders with canonical 7-step stages and operational flags
+  // Stage and alert flags of the tenders on the page (the server applies the same rules to count and filter)
   const tendersWithStage = useMemo(() => {
-    return scopedTenders.map(t => {
+    return (board?.tenders ?? []).map(t => {
       const stage = resolveTenderStageDetails(t, currentUser?.role);
 
       const isWon = stage.isWon;
@@ -177,29 +220,12 @@ export default function StatusDashboard({
         }
       };
     });
-  }, [scopedTenders, todayIST, threeDaysLater, sevenDaysLater, currentUser]);
+  }, [board, todayIST, threeDaysLater, sevenDaysLater, currentUser]);
 
   // Canonical Workflow Status Cards
   // Total Tenders + 7 Pipeline Steps + 3 Terminal / Out-of-Pipeline Statuses (Won, Lost, Not Participating)
   const stageCards = useMemo(() => {
-    const totalCount = scopedTenders.length;
-
-    // Active pipeline counts (Steps 1 to 6)
-    const stage1Count = tendersWithStage.filter(i => i.stage.stageNumber === 1 && !i.flags.isWon && !i.flags.isLost && !i.flags.isDeclined).length;
-    const stage2Count = tendersWithStage.filter(i => i.stage.stageNumber === 2 && !i.flags.isWon && !i.flags.isLost && !i.flags.isDeclined).length;
-    const stage3Count = tendersWithStage.filter(i => i.stage.stageNumber === 3 && !i.flags.isWon && !i.flags.isLost && !i.flags.isDeclined).length;
-    const stage4Count = tendersWithStage.filter(i => i.stage.stageNumber === 4 && !i.flags.isWon && !i.flags.isLost && !i.flags.isDeclined).length;
-    const stage5Count = tendersWithStage.filter(i => i.stage.stageNumber === 5 && !i.flags.isWon && !i.flags.isLost && !i.flags.isDeclined).length;
-    const stage6Count = tendersWithStage.filter(i => i.stage.stageNumber === 6 && !i.flags.isWon && !i.flags.isLost && !i.flags.isDeclined).length;
-
-    // Brochure runs alongside Steps 3-6: active tenders still waiting for the Brochure Team
-    const brochurePendingCount = tendersWithStage.filter(i => isBrochurePending(i.tender) && !i.flags.isWon && !i.flags.isLost && !i.flags.isDeclined).length;
-
-    // Post-Submission & Outcome counts (Step 7 + Terminal)
-    const stage7EvaluationCount = tendersWithStage.filter(i => (i.stage.stageKey === 'SUBMITTED' || i.flags.isSubmitted) && !i.flags.isWon && !i.flags.isLost).length;
-    const wonCount = tendersWithStage.filter(i => i.flags.isWon).length;
-    const lostCount = tendersWithStage.filter(i => i.flags.isLost).length;
-    const notParticipatingCount = tendersWithStage.filter(i => i.flags.isDeclined || i.tender.status === 'Not Participating').length;
+    const count = (key: string) => board?.counts?.[key] ?? 0;
 
     return [
       // ── MASTER SUMMARY CARD ──
@@ -207,13 +233,12 @@ export default function StatusDashboard({
         key: 'TOTAL',
         title: 'Total Tenders',
         group: 'PIPELINE',
-        count: totalCount,
+        count: count('TOTAL'),
         trend: 'all bids in view',
         subText: 'Master Tender Portfolio',
         icon: Layers,
         iconColor: '#6366f1',
-        bgColor: 'rgba(99, 102, 241, 0.12)',
-        filterFn: () => true
+        bgColor: 'rgba(99, 102, 241, 0.12)'
       },
 
       // ── 7 CANONICAL WORKFLOW PIPELINE STAGE CARDS ──
@@ -221,85 +246,78 @@ export default function StatusDashboard({
         key: 'STAGE_1_ASSIGNMENT',
         title: '1. Assignment',
         group: 'PIPELINE',
-        count: stage1Count,
+        count: count('STAGE_1_ASSIGNMENT'),
         trend: 'Step 1 of 7',
         subText: 'Executive Assignment',
         icon: Users,
         iconColor: '#f59e0b',
-        bgColor: 'rgba(245, 158, 11, 0.12)',
-        filterFn: (i: any) => i.stage.stageNumber === 1 && !i.flags.isWon && !i.flags.isLost && !i.flags.isDeclined
+        bgColor: 'rgba(245, 158, 11, 0.12)'
       },
       {
         key: 'STAGE_2_TECH_SPEC',
         title: '2. Tech Spec',
         group: 'PIPELINE',
-        count: stage2Count,
+        count: count('STAGE_2_TECH_SPEC'),
         trend: 'Step 2 of 7',
         subText: 'Specs & Clearance',
         icon: ShieldCheck,
         iconColor: '#3b82f6',
-        bgColor: 'rgba(59, 130, 246, 0.12)',
-        filterFn: (i: any) => i.stage.stageNumber === 2 && !i.flags.isWon && !i.flags.isLost && !i.flags.isDeclined
+        bgColor: 'rgba(59, 130, 246, 0.12)'
       },
       {
         key: 'STAGE_3_BID_PREP',
         title: '3. Bid Prep',
         group: 'PIPELINE',
-        count: stage3Count,
+        count: count('STAGE_3_BID_PREP'),
         trend: 'Step 3 of 7',
         subText: 'Bid Document Prep',
         icon: FileText,
         iconColor: '#10b981',
-        bgColor: 'rgba(16, 185, 129, 0.12)',
-        filterFn: (i: any) => i.stage.stageNumber === 3 && !i.flags.isWon && !i.flags.isLost && !i.flags.isDeclined
+        bgColor: 'rgba(16, 185, 129, 0.12)'
       },
       {
         key: 'STAGE_4_EMD',
         title: '4. EMD Payment',
         group: 'PIPELINE',
-        count: stage4Count,
+        count: count('STAGE_4_EMD'),
         trend: 'Step 4 of 7',
         subText: 'Payment & Audit',
         icon: CreditCard,
         iconColor: '#ec4899',
-        bgColor: 'rgba(236, 72, 153, 0.12)',
-        filterFn: (i: any) => i.stage.stageNumber === 4 && !i.flags.isWon && !i.flags.isLost && !i.flags.isDeclined
+        bgColor: 'rgba(236, 72, 153, 0.12)'
       },
       {
         key: 'STAGE_5_DUAL_TRACK',
         title: '5. Dual Track',
         group: 'PIPELINE',
-        count: stage5Count,
+        count: count('STAGE_5_DUAL_TRACK'),
         trend: 'Step 5 of 7',
         subText: 'Pricing & Folder Audit',
         icon: Calculator,
         iconColor: '#8b5cf6',
-        bgColor: 'rgba(139, 92, 246, 0.12)',
-        filterFn: (i: any) => i.stage.stageNumber === 5 && !i.flags.isWon && !i.flags.isLost && !i.flags.isDeclined
+        bgColor: 'rgba(139, 92, 246, 0.12)'
       },
       {
         key: 'STAGE_6_SUBMISSION',
         title: '6. Submission',
         group: 'PIPELINE',
-        count: stage6Count,
+        count: count('STAGE_6_SUBMISSION'),
         trend: 'Step 6 of 7',
         subText: 'Portal Filing & Audit',
         icon: UploadCloud,
         iconColor: '#06b6d4',
-        bgColor: 'rgba(6, 182, 212, 0.12)',
-        filterFn: (i: any) => i.stage.stageNumber === 6 && !i.flags.isWon && !i.flags.isLost && !i.flags.isDeclined
+        bgColor: 'rgba(6, 182, 212, 0.12)'
       },
       {
         key: 'BROCHURE_PENDING',
         title: 'Brochure',
         group: 'PIPELINE',
-        count: brochurePendingCount,
+        count: count('BROCHURE_PENDING'),
         trend: 'Runs alongside Steps 3–6',
         subText: 'Pending Brochure Upload',
         icon: BookOpen,
         iconColor: '#14b8a6',
-        bgColor: 'rgba(20, 184, 166, 0.12)',
-        filterFn: (i: (typeof tendersWithStage)[number]) => isBrochurePending(i.tender) && !i.flags.isWon && !i.flags.isLost && !i.flags.isDeclined
+        bgColor: 'rgba(20, 184, 166, 0.12)'
       },
 
       // ── POST-SUBMISSION EVALUATION & FINAL OUTCOME STATUS CARDS ──
@@ -307,57 +325,51 @@ export default function StatusDashboard({
         key: 'STAGE_7_EVALUATION',
         title: '7. Under Evaluation',
         group: 'OUTCOMES',
-        count: stage7EvaluationCount,
+        count: count('STAGE_7_EVALUATION'),
         trend: 'Step 7 of 7',
         subText: 'Submitted on Portal',
         icon: Clock,
         iconColor: '#3b82f6',
-        bgColor: 'rgba(59, 130, 246, 0.12)',
-        filterFn: (i: any) => (i.stage.stageKey === 'SUBMITTED' || i.flags.isSubmitted) && !i.flags.isWon && !i.flags.isLost
+        bgColor: 'rgba(59, 130, 246, 0.12)'
       },
       {
         key: 'STATUS_WON',
         title: 'Won / Awarded',
         group: 'OUTCOMES',
-        count: wonCount,
+        count: count('STATUS_WON'),
         trend: 'Terminal Success',
         subText: 'Contract Awarded',
         icon: Trophy,
         iconColor: '#10b981',
-        bgColor: 'rgba(16, 185, 129, 0.12)',
-        filterFn: (i: any) => i.flags.isWon
+        bgColor: 'rgba(16, 185, 129, 0.12)'
       },
       {
         key: 'STATUS_LOST',
         title: 'Lost / Closed',
         group: 'OUTCOMES',
-        count: lostCount,
+        count: count('STATUS_LOST'),
         trend: 'Terminal Closed',
         subText: 'Lost to Competitor',
         icon: XCircle,
         iconColor: '#ef4444',
-        bgColor: 'rgba(239, 68, 68, 0.12)',
-        filterFn: (i: any) => i.flags.isLost
+        bgColor: 'rgba(239, 68, 68, 0.12)'
       },
       {
         key: 'STATUS_NOT_PARTICIPATING',
         title: 'Not Participating',
         group: 'OUTCOMES',
-        count: notParticipatingCount,
+        count: count('STATUS_NOT_PARTICIPATING'),
         trend: 'Declined Intake',
         subText: 'Opted Out / Archived',
         icon: MinusCircle,
         iconColor: '#64748b',
-        bgColor: 'rgba(100, 116, 139, 0.12)',
-        filterFn: (i: any) => i.flags.isDeclined || i.tender.status === 'Not Participating'
+        bgColor: 'rgba(100, 116, 139, 0.12)'
       }
     ];
-  }, [tendersWithStage, scopedTenders.length]);
+  }, [board]);
 
-  // Total Action Required Count across all tenders
-  const actionRequiredTotalCount = useMemo(() => {
-    return tendersWithStage.filter(i => i.flags.needsAction).length;
-  }, [tendersWithStage]);
+  // Tenders that need action, across every card
+  const actionRequiredTotalCount = board?.actionRequired ?? 0;
 
   // Determine which cards to show according to category filter
   const visibleCards = useMemo(() => {
@@ -373,85 +385,11 @@ export default function StatusDashboard({
     return stageCards.find(c => c.key === selectedCardKey) || null;
   }, [stageCards, selectedCardKey]);
 
-  // Filtered and Sorted Tenders List
-  const filteredTenders = useMemo(() => {
-    let list = tendersWithStage;
-
-    // Apply active card filter if any
-    if (activeCard && activeCard.key !== 'TOTAL') {
-      list = list.filter(activeCard.filterFn);
-    }
-
-    // Apply Action Required category filter if selected from header
-    if (categoryFilter === 'ACTION_REQUIRED') {
-      list = list.filter(({ flags }) => flags.needsAction);
-    }
-
-    // Apply Search Query
-    if (searchQuery.trim()) {
-      const q = searchQuery.trim().toLowerCase();
-      list = list.filter(({ tender }) => {
-        return (
-          tender.id?.toLowerCase().includes(q) ||
-          tender.ref_no?.toLowerCase().includes(q) ||
-          tender.title?.toLowerCase().includes(q) ||
-          tender.authority?.toLowerCase().includes(q) ||
-          tender.product_name_as_per_tender?.toLowerCase().includes(q) ||
-          tender.location?.toLowerCase().includes(q) ||
-          tender.place?.toLowerCase().includes(q) ||
-          tender.state?.toLowerCase().includes(q) ||
-          tender.sector?.toLowerCase().includes(q) ||
-          tender.vertical_name?.toLowerCase().includes(q) ||
-          tender.mis_executive?.toLowerCase().includes(q) ||
-          tender.status?.toLowerCase().includes(q)
-        );
-      });
-    }
-
-    // Apply Urgency / Alert Filter Pills
-    if (urgencyFilter) {
-      if (urgencyFilter === 'action_required') {
-        list = list.filter(({ flags }) => flags.needsAction);
-      } else if (urgencyFilter === 'today') {
-        list = list.filter(({ flags }) => flags.isClosingToday);
-      } else if (urgencyFilter === '3days') {
-        list = list.filter(({ flags }) => flags.isClosing3Days);
-      } else if (urgencyFilter === '7days') {
-        list = list.filter(({ flags }) => flags.isClosingSoon);
-      } else if (urgencyFilter === 'high_value') {
-        list = list.filter(({ flags }) => flags.isHighValue);
-      }
-    }
-
-    // Sorting
-    list.sort((a, b) => {
-      let cmp = 0;
-      if (sortBy === 'due_date') {
-        const dateA = a.tender.due_date || '9999-99-99';
-        const dateB = b.tender.due_date || '9999-99-99';
-        cmp = dateA.localeCompare(dateB);
-      } else if (sortBy === 'estimated_cost') {
-        const costA = a.tender.estimated_cost || 0;
-        const costB = b.tender.estimated_cost || 0;
-        cmp = costA - costB;
-      } else {
-        const dateA = a.tender.scraped_at || '';
-        const dateB = b.tender.scraped_at || '';
-        cmp = dateA.localeCompare(dateB);
-      }
-      return sortOrder === 'asc' ? cmp : -cmp;
-    });
-
-    return list;
-  }, [tendersWithStage, activeCard, categoryFilter, searchQuery, urgencyFilter, sortBy, sortOrder]);
-
-  const totalPages = Math.max(1, Math.ceil(filteredTenders.length / pageSize));
-  const safeCurrentPage = Math.min(currentPage, totalPages);
-
-  const paginatedTenders = useMemo(() => {
-    const start = (safeCurrentPage - 1) * pageSize;
-    return filteredTenders.slice(start, start + pageSize);
-  }, [filteredTenders, safeCurrentPage, pageSize]);
+  // The page of tenders matching the selected card, search, alert filter and sort (selected by the server)
+  const filteredCount = board?.total ?? 0;
+  const totalPages = Math.max(1, board?.totalPages ?? 1);
+  const safeCurrentPage = board ? board.page : Math.min(currentPage, totalPages);
+  const paginatedTenders = tendersWithStage;
 
   // Formatting Helpers
   const formatCost = (val: number | null | undefined, raw: string | null | undefined) => {
@@ -577,6 +515,15 @@ export default function StatusDashboard({
     );
   };
 
+  if (!board) {
+    return (
+      <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: '300px', flexDirection: 'column', gap: '12px' }}>
+        <Loader2 className="animate-spin" size={40} style={{ color: 'var(--primary)' }} />
+        <p style={{ color: 'var(--text-secondary)', fontSize: '14px' }}>Loading tender status...</p>
+      </div>
+    );
+  }
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '22px' }}>
       {/* ── WORKFLOW STATUS CARDS GRID ── */}
@@ -680,7 +627,7 @@ export default function StatusDashboard({
                     border: '1px solid ' + (activeCard ? activeCard.iconColor + '30' : 'rgba(99, 102, 241, 0.2)')
                   }}
                 >
-                  {filteredTenders.length}
+                  {filteredCount}
                 </span>
               </h3>
             </div>
@@ -829,7 +776,7 @@ export default function StatusDashboard({
         </div>
 
         {/* Tender Listing with All Required Fields */}
-        {filteredTenders.length === 0 ? (
+        {filteredCount === 0 ? (
           <div style={{ textAlign: 'center', padding: '50px 20px', color: 'var(--text-muted)' }}>
             <SlidersHorizontal size={40} style={{ margin: '0 auto 12px auto', opacity: 0.5 }} />
             <h4 style={{ fontSize: '16px', fontWeight: '700', color: 'var(--text-primary)', marginBottom: '6px' }}>
@@ -1452,7 +1399,7 @@ export default function StatusDashboard({
             </div>
 
             {/* Pagination Controls */}
-            {filteredTenders.length > 0 && (
+            {filteredCount > 0 && (
               <div
                 style={{
                   display: 'flex',
@@ -1469,7 +1416,7 @@ export default function StatusDashboard({
               >
                 <div style={{ display: 'flex', alignItems: 'center', gap: '14px', flexWrap: 'wrap' }}>
                   <span style={{ fontSize: '13px', color: 'var(--text-secondary)' }}>
-                    Showing <strong style={{ color: 'var(--text-primary)' }}>{Math.min((safeCurrentPage - 1) * pageSize + 1, filteredTenders.length)}</strong> - <strong style={{ color: 'var(--text-primary)' }}>{Math.min(safeCurrentPage * pageSize, filteredTenders.length)}</strong> of <strong style={{ color: 'var(--text-primary)' }}>{filteredTenders.length}</strong> tenders
+                    Showing <strong style={{ color: 'var(--text-primary)' }}>{Math.min((safeCurrentPage - 1) * pageSize + 1, filteredCount)}</strong> - <strong style={{ color: 'var(--text-primary)' }}>{Math.min(safeCurrentPage * pageSize, filteredCount)}</strong> of <strong style={{ color: 'var(--text-primary)' }}>{filteredCount}</strong> tenders
                   </span>
 
                   <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>

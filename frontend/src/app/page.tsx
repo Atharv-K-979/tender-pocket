@@ -353,6 +353,8 @@ export default function Dashboard() {
   const [repoTotal, setRepoTotal] = useState(0);
   // Each list has been loaded at least once: until then its place shows a loader, not "no tenders".
   const [listReady, setListReady] = useState({ desk: false, repo: false, full: false });
+  // The Status tab loads its own counts and page from the server; this goes up to make it load again.
+  const [statusBoardReload, setStatusBoardReload] = useState(0);
   const [allAssignedTenders, setAllAssignedTenders] = useState<Tender[]>([]);
   const [filters, setFilters] = useState({ locations: [] as string[], sectors: [] as string[] });
   const [analytics, setAnalytics] = useState<any>(null);
@@ -950,17 +952,32 @@ export default function Dashboard() {
     });
   };
 
+  /** The list filters the Status tab applies before its own card, search and alert filters. */
+  const statusListQuery = useMemo(() => new URLSearchParams({
+    search: searchQuery,
+    status: statusFilter,
+    location: locationFilter,
+    sector: sectorFilter,
+    sortBy,
+    order: sortOrder,
+    mis_executive: misExecutiveFilter
+  }).toString(), [searchQuery, statusFilter, locationFilter, sectorFilter, sortBy, sortOrder, misExecutiveFilter]);
+
   /** Answers depend on who asks: remembered answers are kept per user. */
   const responseCacheKey = () => `${currentUser?.username || ''}|${currentUser?.role || ''}`;
 
   /**
-   * Loads the tender list the open tab shows: the Control Desk's 5 rows, the Tender Repository's
-   * current page (its extra filters are applied by the server), or every matching tender for the
-   * Status tab. Other tabs show no tender list.
+   * Loads the tender list the open tab shows: the Control Desk's 5 rows or the Tender Repository's
+   * current page (its extra filters are applied by the server). The Status tab loads its own cards and
+   * page (StatusDashboard): it is told to load again. Other tabs show no tender list.
    */
   const fetchTenders = async (overrides?: ListOverrides) => {
     const tab = listStateRef.current.activeTab;
-    const view = tab === 'dashboard' ? 'desk' : tab === 'tenders' ? 'repo' : tab === 'status' ? 'full' : null;
+    if (tab === 'status') {
+      setStatusBoardReload(k => k + 1);
+      return;
+    }
+    const view = tab === 'dashboard' ? 'desk' : tab === 'tenders' ? 'repo' : null;
     if (!view) return;
     try {
       const params = buildListParams(overrides);
@@ -995,8 +1012,6 @@ export default function Dashboard() {
         // Fewer results than the page asked for: go to the last page, as the table always did.
         const totalPages = Math.max(1, typeof data.totalPages === 'number' ? data.totalPages : 1);
         if (listStateRef.current.repoPage > totalPages) setRepoPage(totalPages);
-      } else {
-        setTenders(data.tenders);
       }
       if (data.filters) setFilters(data.filters);
     } catch (e) {
@@ -3531,15 +3546,10 @@ export default function Dashboard() {
             )}
 
             {/* TAB: STATUS DASHBOARD (ALL ROLES) */}
-            {activeTab === 'status' && !listReady.full && (
-              <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: '300px', flexDirection: 'column', gap: '12px' }}>
-                <Loader2 className="animate-spin" size={40} style={{ color: 'var(--primary)' }} />
-                <p style={{ color: 'var(--text-secondary)', fontSize: '14px' }}>Loading tender status...</p>
-              </div>
-            )}
-            {activeTab === 'status' && listReady.full && (
+            {activeTab === 'status' && (
               <StatusDashboard
-                tenders={tenders}
+                listQuery={statusListQuery}
+                reloadKey={statusBoardReload}
                 currentUser={currentUser}
                 executives={executives}
                 openTenderDetails={openTenderDetails}

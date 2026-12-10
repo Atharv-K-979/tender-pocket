@@ -326,10 +326,88 @@ public class TenderController {
 
         String todayIST = java.time.ZonedDateTime.now(java.time.ZoneId.of("Asia/Kolkata")).toLocalDate().toString();
         boolean isExecutiveRole = "MIS Executive".equalsIgnoreCase(userRole) || "Tender Executive".equalsIgnoreCase(userRole);
+        boolean canViewTpcPrice = WorkflowPermissions.allowed(userRole, VIEW_TPC_PRICE);
+
+        List<TenderListSnapshot.Item> filtered = listItems(userRole, username, todayIST, search, status, location, sector,
+                misExecutive, minCost, maxCost, corrigendumOnly, "repository".equalsIgnoreCase(view), sortBy, order);
+
+        // Get filter options
+        String filterScope = isExecutiveRole ? "executive:" + username
+                : "Specification Team".equalsIgnoreCase(userRole) ? "spec:" + username
+                : "all";
+        Map<String, List<String>> filterOptions = listFilterOptions.get(filterScope, com.tenderpocket.cache.DataVersion.tenders(), () -> {
+            String scopedUser = filterScope.substring(filterScope.indexOf(':') + 1);
+            List<String> locations = filterScope.startsWith("executive:")
+                    ? tenderRepository.findUniqueLocationsByExecutive(scopedUser)
+                    : filterScope.startsWith("spec:")
+                    ? tenderRepository.findUniqueLocationsBySpecMember(scopedUser)
+                    : tenderRepository.findUniqueLocations();
+            List<String> sectors = filterScope.startsWith("executive:")
+                    ? tenderRepository.findUniqueSectorsByExecutive(scopedUser)
+                    : filterScope.startsWith("spec:")
+                    ? tenderRepository.findUniqueSectorsBySpecMember(scopedUser)
+                    : tenderRepository.findUniqueSectors();
+            return Map.of("locations", locations, "sectors", sectors);
+        });
+
+        int totalElements = filtered.size();
+        int totalPages = (limit != null && limit > 0) ? (int) Math.ceil((double) totalElements / limit) : 1;
+        int currentPage = (page != null && page >= 0) ? page : 0;
+
+        List<TenderListSnapshot.Item> pageItems = filtered;
+        if (limit != null && limit > 0) {
+            int fromIndex = (int) Math.min((long) currentPage * limit, totalElements);
+            int toIndex = (int) Math.min((long) fromIndex + limit, totalElements);
+            pageItems = filtered.subList(fromIndex, toIndex);
+        }
+
+        List<Tender> resultList = responseTenders(pageItems, canViewTpcPrice);
+
+        Map<String, Object> response = new LinkedHashMap<>();
+        response.put("success", true);
+        response.put("tenders", resultList);
+        response.put("totalElements", totalElements);
+        response.put("totalPages", totalPages);
+        response.put("currentPage", currentPage);
+        response.put("filters", filterOptions);
+
+        return ResponseEntity.ok(response);
+    }
+
+    /** List items as the list endpoints return them. */
+    private static List<Tender> responseTenders(List<TenderListSnapshot.Item> items, boolean canViewTpcPrice) {
+        List<Tender> resultList = new ArrayList<>(items.size());
+        for (TenderListSnapshot.Item item : items) {
+            resultList.add(responseTender(item.tender(), canViewTpcPrice));
+        }
+        return resultList;
+    }
+
+    /** Snapshot items are shared between requests: copied before hiding the prices this role may not see. */
+    private static Tender responseTender(Tender tender, boolean canViewTpcPrice) {
+        if (canViewTpcPrice) {
+            return tender;
+        }
+        Tender responseItem = TenderListSnapshot.summaryCopy(tender);
+        responseItem.setTpcPurchasePrice(null);
+        responseItem.setAiDetailsSummary(null);
+        responseItem.setAiHistorySummary(null);
+        return responseItem;
+    }
+
+    /**
+     * The tenders the list endpoints show the caller, in list order: the caller's role scope and the
+     * list filters applied to the in-memory tender list, then sorted. Shared by the tender list, the
+     * Status page and Work Summary so that all three select the same tenders.
+     */
+    private List<TenderListSnapshot.Item> listItems(String userRole, String username, String todayIST,
+            String search, String status, String location, String sector, String misExecutive,
+            Double minCost, Double maxCost, Boolean corrigendumOnly, boolean repositoryView,
+            String sortBy, String order) {
+        boolean isExecutiveRole = "MIS Executive".equalsIgnoreCase(userRole) || "Tender Executive".equalsIgnoreCase(userRole);
         boolean isTpcRole = "TPC Pricing Team".equalsIgnoreCase(userRole) || "TPC Team".equalsIgnoreCase(userRole);
         boolean isBrochureRole = isBrochureTeam(userRole);
         boolean canViewTpcPrice = WorkflowPermissions.allowed(userRole, VIEW_TPC_PRICE);
-        boolean repositoryView = "repository".equalsIgnoreCase(view);
 
         // Tenders come from the in-memory list snapshot (kept up to date with every tender change)
         // instead of a full table read per request. Each item is already in list shape, with its status resolved
@@ -501,59 +579,7 @@ public class TenderController {
             return cmp;
         });
 
-        // Get filter options
-        String filterScope = isExecutiveRole ? "executive:" + username
-                : "Specification Team".equalsIgnoreCase(userRole) ? "spec:" + username
-                : "all";
-        Map<String, List<String>> filterOptions = listFilterOptions.get(filterScope, com.tenderpocket.cache.DataVersion.tenders(), () -> {
-            String scopedUser = filterScope.substring(filterScope.indexOf(':') + 1);
-            List<String> locations = filterScope.startsWith("executive:")
-                    ? tenderRepository.findUniqueLocationsByExecutive(scopedUser)
-                    : filterScope.startsWith("spec:")
-                    ? tenderRepository.findUniqueLocationsBySpecMember(scopedUser)
-                    : tenderRepository.findUniqueLocations();
-            List<String> sectors = filterScope.startsWith("executive:")
-                    ? tenderRepository.findUniqueSectorsByExecutive(scopedUser)
-                    : filterScope.startsWith("spec:")
-                    ? tenderRepository.findUniqueSectorsBySpecMember(scopedUser)
-                    : tenderRepository.findUniqueSectors();
-            return Map.of("locations", locations, "sectors", sectors);
-        });
-
-        int totalElements = filtered.size();
-        int totalPages = (limit != null && limit > 0) ? (int) Math.ceil((double) totalElements / limit) : 1;
-        int currentPage = (page != null && page >= 0) ? page : 0;
-
-        List<TenderListSnapshot.Item> pageItems = filtered;
-        if (limit != null && limit > 0) {
-            int fromIndex = (int) Math.min((long) currentPage * limit, totalElements);
-            int toIndex = (int) Math.min((long) fromIndex + limit, totalElements);
-            pageItems = filtered.subList(fromIndex, toIndex);
-        }
-
-        // Snapshot items are shared between requests: copy before hiding the prices this role may not see.
-        List<Tender> resultList = new ArrayList<>(pageItems.size());
-        for (TenderListSnapshot.Item item : pageItems) {
-            if (canViewTpcPrice) {
-                resultList.add(item.tender());
-            } else {
-                Tender responseItem = TenderListSnapshot.summaryCopy(item.tender());
-                responseItem.setTpcPurchasePrice(null);
-                responseItem.setAiDetailsSummary(null);
-                responseItem.setAiHistorySummary(null);
-                resultList.add(responseItem);
-            }
-        }
-
-        Map<String, Object> response = new LinkedHashMap<>();
-        response.put("success", true);
-        response.put("tenders", resultList);
-        response.put("totalElements", totalElements);
-        response.put("totalPages", totalPages);
-        response.put("currentPage", currentPage);
-        response.put("filters", filterOptions);
-
-        return ResponseEntity.ok(response);
+        return filtered;
     }
 
     public ResponseEntity<?> getTenders(
@@ -569,6 +595,63 @@ public class TenderController {
             String sortBy,
             String order) {
         return getTenders(userRole, username, search, status, location, sector, misExecutive, minCost, maxCost, sortBy, order, null, null, null, null);
+    }
+
+    /**
+     * The Status page: the count on every card plus one page of tenders, worked out here from the
+     * in-memory list instead of sending every tender to the browser. The list filters (search,
+     * status, location, sector, mis_executive, sortBy, order) select the same tenders as the tender
+     * list does; the other parameters are the page's own card, search, alert filter, sort and page.
+     */
+    @GetMapping("/status-board")
+    public ResponseEntity<?> getStatusBoard(
+            @RequestHeader(value = "x-user-role", required = false, defaultValue = "Admin") String userRole,
+            @RequestHeader(value = "x-user-username", required = false, defaultValue = "admin") String username,
+            @RequestParam(value = "search", required = false) String search,
+            @RequestParam(value = "status", required = false) String status,
+            @RequestParam(value = "location", required = false) String location,
+            @RequestParam(value = "sector", required = false) String sector,
+            @RequestParam(value = "mis_executive", required = false) String misExecutive,
+            @RequestParam(value = "sortBy", required = false, defaultValue = "scraped_at") String sortBy,
+            @RequestParam(value = "order", required = false, defaultValue = "desc") String order,
+            @RequestParam(value = "executive", required = false) String executive,
+            @RequestParam(value = "card", required = false) String card,
+            @RequestParam(value = "category", required = false) String category,
+            @RequestParam(value = "q", required = false) String query,
+            @RequestParam(value = "urgency", required = false) String urgency,
+            @RequestParam(value = "boardSort", required = false, defaultValue = "due_date") String boardSort,
+            @RequestParam(value = "boardOrder", required = false, defaultValue = "asc") String boardOrder,
+            @RequestParam(value = "page", required = false, defaultValue = "1") int page,
+            @RequestParam(value = "limit", required = false, defaultValue = "20") int limit) {
+
+        if (!WorkflowPermissions.allowed(VIEW_TENDERS)) return WorkflowPermissions.denied();
+        userRole = resolveUserRole(userRole);
+        username = resolveUsername(username);
+        String todayIST = java.time.ZonedDateTime.now(java.time.ZoneId.of("Asia/Kolkata")).toLocalDate().toString();
+        boolean canViewTpcPrice = WorkflowPermissions.allowed(userRole, VIEW_TPC_PRICE);
+
+        List<TenderListSnapshot.Item> items = listItems(userRole, username, todayIST, search, status, location, sector,
+                misExecutive, null, null, null, false, sortBy, order);
+        if (executive != null && !executive.isEmpty()) {
+            List<TenderListSnapshot.Item> scoped = new ArrayList<>();
+            for (TenderListSnapshot.Item item : items) {
+                if (executive.equals(item.tender().getMisExecutive())) scoped.add(item);
+            }
+            items = scoped;
+        }
+
+        com.tenderpocket.utils.StatusBoard.Result board = com.tenderpocket.utils.StatusBoard.build(items, userRole,
+                canViewTpcPrice, todayIST, card, category, query, urgency, boardSort, boardOrder, page, Math.min(Math.max(limit, 1), 200));
+
+        Map<String, Object> response = new LinkedHashMap<>();
+        response.put("success", true);
+        response.put("counts", board.counts());
+        response.put("actionRequired", board.actionRequired());
+        response.put("total", board.total());
+        response.put("page", board.page());
+        response.put("totalPages", board.totalPages());
+        response.put("tenders", responseTenders(board.tenders(), canViewTpcPrice));
+        return ResponseEntity.ok(response);
     }
 
     /** "Corrigendum Alerts Only" in the Tender Repository: a corrigendum flag, or a note mentioning one. */
