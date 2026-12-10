@@ -1,5 +1,6 @@
 package com.tenderpocket.controllers;
 
+import com.tenderpocket.cache.TenderListSnapshot;
 import com.tenderpocket.models.Tender;
 import com.tenderpocket.repositories.TenderRepository;
 import com.tenderpocket.repositories.TenderRepository.TenderAnalyticsProjection;
@@ -33,6 +34,9 @@ public class AnalyticsControllerTest {
 
     @Mock
     private Query nativeQuery;
+
+    @Mock
+    private TenderListSnapshot tenderListSnapshot;
 
     @InjectMocks
     private AnalyticsController analyticsController;
@@ -120,65 +124,134 @@ public class AnalyticsControllerTest {
         SecurityContextHolder.getContext().setAuthentication(auth);
     }
 
-    @Test
-    void testAdminAnalyticsUsesFindAllForAnalytics() {
-        authenticate("admin", "Admin");
-        when(tenderRepository.findAllForAnalytics()).thenReturn(List.of(proj1, proj2, proj3));
+    // ── Dashboard numbers: counted from the tender list kept in memory ─────────────────
 
-        ResponseEntity<?> response = analyticsController.getAnalytics("Admin", "admin");
+    private static final java.time.ZoneId IST = java.time.ZoneId.of("Asia/Kolkata");
+
+    private static String day(int daysFromToday) {
+        return java.time.LocalDate.now(IST).plusDays(daysFromToday).toString();
+    }
+
+    private static Tender tender(String id, String storedStatus, String dueDate, String misExecutive) {
+        Tender t = new Tender();
+        t.setId(id);
+        t.setStatus(storedStatus);
+        t.setDueDate(dueDate);
+        t.setMisExecutive(misExecutive);
+        t.setScrapedAt(day(0) + " 10:00:00");
+        t.setEstimatedCost(100_000.0);
+        return t;
+    }
+
+    /** An item as the tender list builds it: a copy with the status resolved for today, plus the stored status. */
+    private static TenderListSnapshot.Item item(Tender row) {
+        Tender copy = TenderListSnapshot.summaryCopy(row);
+        copy.setStatus(TenderStatusResolver.resolve(row, day(0)));
+        return new TenderListSnapshot.Item(copy, 0L, 0L, row.getStatus());
+    }
+
+    private void listHolds(Tender... rows) {
+        List<TenderListSnapshot.Item> items = new ArrayList<>();
+        for (Tender row : rows) items.add(item(row));
+        when(tenderListSnapshot.items(anyString())).thenReturn(items);
+    }
+
+    private Map<?, ?> metricsFor(String username, String role) {
+        authenticate(username, role);
+        ResponseEntity<?> response = analyticsController.getAnalytics(role, username);
         assertEquals(HttpStatus.OK, response.getStatusCode());
-
         Map<?, ?> body = (Map<?, ?>) response.getBody();
         assertNotNull(body);
         assertTrue((Boolean) body.get("success"));
+        return (Map<?, ?>) body.get("metrics");
+    }
 
-        Map<?, ?> metrics = (Map<?, ?>) body.get("metrics");
-        assertEquals(3, metrics.get("totalTenders"));
+    @Test
+    void adminNumbersAreCountedFromTheListInMemory() {
+        listHolds(tender("T1", "Participating", day(10) + " 10:00:00", "exec1"),
+                tender("T2", "Filed", day(10) + " 10:00:00", "exec2"),
+                tender("T3", "Issued", day(10) + " 10:00:00", null),
+                tender("T4", "Participating", day(-3) + " 10:00:00", "exec1"));
+
+        Map<?, ?> metrics = metricsFor("admin", "Admin");
+        assertEquals(4, metrics.get("totalTenders"));
         assertEquals(1, metrics.get("participatingCount"));
         assertEquals(1, metrics.get("filedCount"));
         assertEquals(1, metrics.get("issuedCount"));
+        assertEquals(1, metrics.get("nonSubmissionLossCount")); // past its due date: Missed Deadline
 
-        verify(tenderRepository, times(1)).findAllForAnalytics();
+        verify(tenderListSnapshot).items(day(0));
+        verify(tenderRepository, never()).findAllForAnalytics();
         verify(tenderRepository, never()).findForAnalyticsByExecutive(anyString());
     }
 
     @Test
-    void testExecutiveAnalyticsUsesFindForAnalyticsByExecutive() {
-        authenticate("exec1", "Tender Executive");
-        when(tenderRepository.findForAnalyticsByExecutive("exec1")).thenReturn(List.of(proj1));
+    void rolesThatSeeEveryTenderShareOneComputation() {
+        listHolds(tender("T1", "Participating", day(10) + " 10:00:00", "exec1"));
 
-        ResponseEntity<?> response = analyticsController.getAnalytics("Tender Executive", "exec1");
-        assertEquals(HttpStatus.OK, response.getStatusCode());
+        Map<?, ?> admin = metricsFor("admin", "Admin");
+        Map<?, ?> mis = metricsFor("misteam", "MIS Team");
+        Map<?, ?> tpc = metricsFor("tpc", "TPC Pricing Team");
+        assertEquals(admin, mis);
+        assertEquals(admin, tpc);
+        verify(tenderListSnapshot, times(1)).items(anyString());
 
-        Map<?, ?> body = (Map<?, ?>) response.getBody();
-        assertNotNull(body);
-        assertTrue((Boolean) body.get("success"));
-
-        Map<?, ?> metrics = (Map<?, ?>) body.get("metrics");
-        assertEquals(1, metrics.get("totalTenders"));
-        assertEquals(1, metrics.get("participatingCount"));
-
-        verify(tenderRepository, times(1)).findForAnalyticsByExecutive("exec1");
-        verify(tenderRepository, never()).findAllForAnalytics();
+        // The Brochure Team has two extra counts, so it gets its own result.
+        Map<?, ?> brochure = metricsFor("brochure", "Brochure Team");
+        assertTrue(brochure.containsKey("brochurePendingCount"));
+        assertFalse(admin.containsKey("brochurePendingCount"));
+        verify(tenderListSnapshot, times(2)).items(anyString());
     }
 
     @Test
-    void testClearanceTeamAnalyticsUsesFindForAnalyticsBySpecMember() {
-        authenticate("clearance", "Clearance Team");
-        when(tenderRepository.findForAnalyticsBySpecMember("clearance")).thenReturn(List.of(proj1));
+    void anExecutiveCountsOnlyTheirOwnTenders() {
+        listHolds(tender("T1", "Participating", day(10) + " 10:00:00", "exec1"),
+                tender("T2", "Participating", day(10) + " 10:00:00", "exec2"),
+                tender("T3", "Participating", day(10) + " 10:00:00", "EXEC1"),
+                tender("T4", "Issued", day(10) + " 10:00:00", null));
 
-        ResponseEntity<?> response = analyticsController.getAnalytics("Clearance Team", "clearance");
-        assertEquals(HttpStatus.OK, response.getStatusCode());
+        Map<?, ?> exec1 = metricsFor("exec1", "Tender Executive");
+        assertEquals(1, exec1.get("totalTenders"));
+        assertEquals(1, exec1.get("participatingCount"));
 
-        Map<?, ?> body = (Map<?, ?>) response.getBody();
-        assertNotNull(body);
-        assertTrue((Boolean) body.get("success"));
+        Map<?, ?> exec2 = metricsFor("exec2", "Tender Executive");
+        assertEquals(1, exec2.get("totalTenders"));
+        verify(tenderRepository, never()).findForAnalyticsByExecutive(anyString());
+    }
 
-        Map<?, ?> metrics = (Map<?, ?>) body.get("metrics");
-        assertEquals(1, metrics.get("totalTenders"));
+    @Test
+    void theClearanceViewSelectsTheSameTendersAsItsQueryDid() {
+        Tender ownName = tender("T1", "Participating", day(10) + " 10:00:00", "exec1");
+        ownName.setAssignedMisMemberSpec("Clearance1");
+        ownName.setSpecVerificationStatus("Approved");
+        Tender team = tender("T2", "Participating", day(10) + " 10:00:00", "exec1");
+        team.setAssignedMisMemberSpec("Clearance Team");
+        Tender teamShort = tender("T3", "Participating", day(10) + " 10:00:00", "exec1");
+        teamShort.setAssignedMisMemberSpec("CLEARANCE");
+        Tender inStage = tender("T4", "Participating", day(10) + " 10:00:00", "exec1");
+        inStage.setCurrentStage("spec_clearance");
+        Tender someoneElse = tender("T5", "Participating", day(10) + " 10:00:00", "exec1");
+        someoneElse.setAssignedMisMemberSpec("clearance2");
+        Tender notInClearance = tender("T6", "Participating", day(10) + " 10:00:00", "exec1");
+        notInClearance.setCurrentStage("TPC_PRICING");
+        listHolds(ownName, team, teamShort, inStage, someoneElse, notInClearance);
+
+        Map<?, ?> metrics = metricsFor("clearance1", "Clearance Team");
+        assertEquals(4, metrics.get("totalTenders"));
         assertEquals(1, metrics.get("specApprovedCount"));
+        verify(tenderRepository, never()).findForAnalyticsBySpecMember(anyString());
+    }
 
-        verify(tenderRepository, times(1)).findForAnalyticsBySpecMember("clearance");
+    @Test
+    void aTenderRejectedByTpcIsCountedFromItsStoredStatus() {
+        Tender rejected = tender("T1", "Rejected", day(-5) + " 10:00:00", "exec1");
+        Tender pending = tender("T2", "Participating", day(10) + " 10:00:00", "exec1");
+        pending.setCurrentStage("TPC_PRICING");
+        listHolds(rejected, pending);
+
+        Map<?, ?> metrics = metricsFor("tpc", "TPC Pricing Team");
+        assertEquals(1, metrics.get("tpcRejectedCount"));
+        assertEquals(1, metrics.get("tpcPendingCount"));
     }
 
     @Test

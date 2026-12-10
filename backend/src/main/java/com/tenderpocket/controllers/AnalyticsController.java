@@ -26,6 +26,9 @@ public class AnalyticsController {
     @Autowired
     private TenderRepository tenderRepository;
 
+    @Autowired
+    private com.tenderpocket.cache.TenderListSnapshot tenderListSnapshot;
+
     @PersistenceContext
     private EntityManager entityManager;
 
@@ -38,26 +41,73 @@ public class AnalyticsController {
         String role = WorkflowPermissions.role();
         String actor = WorkflowPermissions.username();
         String todayIST = java.time.ZonedDateTime.now(java.time.ZoneId.of("Asia/Kolkata")).toLocalDate().toString();
-        // The result depends only on the caller's role and username and on the data; analytics may be
-        // up to five minutes old, so one computation serves every refresh in that window.
-        String cacheKey = role + "|" + actor + "|" + todayIST + "|" + LocalDate.now();
+        // The result depends only on which tenders the caller sees and on the data; analytics may be
+        // up to five minutes old, so one computation serves every refresh in that window. Roles that
+        // see every tender share one result instead of each user working out the same numbers.
+        String cacheKey = analyticsScope(role, actor) + "|" + todayIST + "|" + LocalDate.now();
         return ResponseEntity.ok(analyticsCache.getComputed(cacheKey, () -> computeAnalytics(role, actor, todayIST)));
     }
 
-    /** Analytics are shared for five minutes per role and user. */
+    /**
+     * Which tenders the numbers cover: an executive's own tenders, a clearance member's tenders, or
+     * every tender. Every role in the last group gets the same numbers, so they share one result;
+     * the Brochure Team gets two extra counts and has its own.
+     */
+    static String analyticsScope(String role, String actor) {
+        if (isExecutiveRole(role)) return "executive|" + actor;
+        if (isSpecRole(role)) return "spec|" + actor;
+        return "Brochure Team".equals(WorkflowPermissions.canonicalRole(role)) ? "all|brochure" : "all";
+    }
+
+    private static boolean isExecutiveRole(String role) {
+        return "MIS Executive".equalsIgnoreCase(role) || "Tender Executive".equalsIgnoreCase(role) || "Executive".equalsIgnoreCase(role);
+    }
+
+    private static boolean isSpecRole(String role) {
+        return "Clearance Team".equalsIgnoreCase(role) || "Specification Team".equalsIgnoreCase(role);
+    }
+
+    /** The same tenders the executive query selects: assigned to this executive (exact match). */
+    static boolean assignedToExecutive(Tender t, String executive) {
+        return executive != null && executive.equals(t.getMisExecutive());
+    }
+
+    /**
+     * The same tenders the clearance query selects: assigned to this member or to the clearance team
+     * (names compared without case), or waiting in spec clearance.
+     */
+    static boolean inClearanceView(Tender t, String member) {
+        String spec = t.getAssignedMisMemberSpec();
+        if (spec != null) {
+            String lower = spec.toLowerCase(Locale.ROOT);
+            if (member != null && lower.equals(member.toLowerCase(Locale.ROOT))) return true;
+            if (lower.equals("clearance") || lower.equals("clearance team")) return true;
+        }
+        return t.getCurrentStage() != null && t.getCurrentStage().toUpperCase(Locale.ROOT).equals("SPEC_CLEARANCE");
+    }
+
+    /** Analytics are shared for five minutes per group of tenders (see {@link #analyticsScope}). */
     private final com.tenderpocket.cache.TtlCache<String, Map<String, Object>> analyticsCache =
             new com.tenderpocket.cache.TtlCache<>(5 * 60_000, 500);
 
     private com.tenderpocket.cache.TtlCache.Computed<Map<String, Object>> computeAnalytics(String userRole, String actor, String todayIST) {
 
-        boolean isExec = "MIS Executive".equalsIgnoreCase(userRole) || "Tender Executive".equalsIgnoreCase(userRole) || "Executive".equalsIgnoreCase(userRole);
-        List<com.tenderpocket.repositories.TenderRepository.TenderAnalyticsProjection> tenders;
-        if (isExec) {
-            tenders = tenderRepository.findForAnalyticsByExecutive(actor);
-        } else if ("Clearance Team".equalsIgnoreCase(userRole) || "Specification Team".equalsIgnoreCase(userRole)) {
-            tenders = tenderRepository.findForAnalyticsBySpecMember(actor);
+        boolean isExec = isExecutiveRole(userRole);
+        boolean isSpec = isSpecRole(userRole);
+        // Counted from the tender list kept in memory, which is updated with every tender change and
+        // already holds each tender's status for today, instead of reading every tender from the
+        // database again. Its statuses are resolved exactly as this method resolved them before.
+        List<com.tenderpocket.cache.TenderListSnapshot.Item> everyTender = tenderListSnapshot.items(todayIST);
+        List<com.tenderpocket.cache.TenderListSnapshot.Item> tenders;
+        if (isExec || isSpec) {
+            tenders = new ArrayList<>();
+            for (com.tenderpocket.cache.TenderListSnapshot.Item item : everyTender) {
+                if (isExec ? assignedToExecutive(item.tender(), actor) : inClearanceView(item.tender(), actor)) {
+                    tenders.add(item);
+                }
+            }
         } else {
-            tenders = tenderRepository.findAllForAnalytics();
+            tenders = everyTender;
         }
 
         int issuedCount = 0;
@@ -86,15 +136,16 @@ public class AnalyticsController {
 
         double valNew = 0, valPart = 0, valNotPart = 0, valLapsed = 0, valFiled = 0, valWon = 0, valLost = 0, valMissedDead = 0, valMissedOpp = 0;
 
-        for (com.tenderpocket.repositories.TenderRepository.TenderAnalyticsProjection t : tenders) {
-            String status = resolveStatus(t, todayIST);
+        for (com.tenderpocket.cache.TenderListSnapshot.Item item : tenders) {
+            Tender t = item.tender();
+            String status = t.getStatus(); // resolved for todayIST by the list
             double val = t.getEstimatedCost() != null ? t.getEstimatedCost() : 0.0;
 
             if ("Pending".equalsIgnoreCase(t.getSpecVerificationStatus())) specPendingCount++;
             else if ("Approved".equalsIgnoreCase(t.getSpecVerificationStatus())) specApprovedCount++;
             else if ("Rejected".equalsIgnoreCase(t.getSpecVerificationStatus())) specRejectedCount++;
 
-            if ("Rejected".equalsIgnoreCase(t.getStatus()) || "REJECTED_TPC".equalsIgnoreCase(t.getCurrentStage())) {
+            if ("Rejected".equalsIgnoreCase(item.storedStatus()) || "REJECTED_TPC".equalsIgnoreCase(t.getCurrentStage())) {
                 tpcRejectedCount++;
             } else if (("TPC_PRICING".equalsIgnoreCase(t.getCurrentStage()) || "TPC".equalsIgnoreCase(t.getPricingRoute()))
                     && (t.getTpcPurchasePrice() == null || t.getTpcPurchasePrice() == 0)
@@ -373,16 +424,6 @@ public class AnalyticsController {
         }
 
         return "New";
-    }
-
-    /**
-     * Delegates to the shared resolver so the dashboard and the tender list cannot disagree.
-     * This copy previously derived "Lapsed" from publish_date, which marked a tender neglected
-     * the moment it was imported - GeM bids are routinely published days before they are
-     * scraped - and reported 130 of 198 tenders as Lapsed on a database populated that evening.
-     */
-    private String resolveStatus(com.tenderpocket.repositories.TenderRepository.TenderAnalyticsProjection t, String todayIST) {
-        return com.tenderpocket.services.TenderStatusResolver.resolve(t, todayIST);
     }
 
     private String resolveStatus(Tender t, String todayIST) {
