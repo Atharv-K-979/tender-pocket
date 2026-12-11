@@ -850,6 +850,18 @@ export default function Dashboard() {
     }
   }, [activeTab, currentUser, execStats.length]);
 
+  // Coming back to the Control Desk or to Analytics shows current numbers at once, not the ones from
+  // the last time the tab was open (the first load is done by fetchData).
+  const numbersTabRef = useRef<string | null>(null);
+  useEffect(() => {
+    const cameFrom = numbersTabRef.current;
+    numbersTabRef.current = activeTab;
+    if (!currentUser || cameFrom === null || cameFrom === activeTab) return;
+    if (activeTab === 'dashboard' || activeTab === 'analytics') fetchAnalytics();
+    if (activeTab === 'analytics' && execStats.length > 0) fetchExecStats();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeTab]);
+
   // Handle direct /tenders/[id] routing once on initial page load
   useEffect(() => {
     if (!mounted || !tenders.length || hasCheckedUrlRouteRef.current) return;
