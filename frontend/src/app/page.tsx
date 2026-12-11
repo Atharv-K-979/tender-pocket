@@ -5284,7 +5284,7 @@ export default function Dashboard() {
                     </div>
                   ) : (() => {
                     const filteredExecutives = usersList
-                      .filter(u => u.role === 'MIS Executive')
+                      .filter(u => u.role === 'MIS Executive' || u.role === 'Tender Executive')
                       .filter(u => u.username.toLowerCase().includes(execSearchQuery.toLowerCase()))
                       .map(exec => {
                         const stats = exec.stats || { live: 0, inProgress: 0, missed: 0, submitted: 0, won: 0, lost: 0 };
