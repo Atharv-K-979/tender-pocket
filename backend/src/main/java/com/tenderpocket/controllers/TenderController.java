@@ -676,7 +676,9 @@ public class TenderController {
             @RequestParam(value = "sortOrder", required = false, defaultValue = "desc") String sortOrder,
             @RequestParam(value = "page", required = false, defaultValue = "1") int page,
             @RequestParam(value = "limit", required = false, defaultValue = "10") int limit,
-            @RequestParam(value = "groupLimit", required = false, defaultValue = "100") int groupLimit) {
+            @RequestParam(value = "groupLimit", required = false, defaultValue = "100") int groupLimit,
+            @RequestParam(value = "group", required = false) String group,
+            @RequestParam(value = "groupOffset", required = false, defaultValue = "0") int groupOffset) {
 
         if (!WorkflowPermissions.allowed(VIEW_TENDERS)) return WorkflowPermissions.denied();
         userRole = resolveUserRole(userRole);
@@ -701,13 +703,20 @@ public class TenderController {
         response.put("summary", summary);
         response.put("total", matching.size());
         if ("executive".equals(groupBy) || "assigner".equals(groupBy)) {
+            int perGroup = Math.min(Math.max(groupLimit, 1), 500);
+            if (group != null && !group.isEmpty()) {
+                // The rest of one card, loaded as the card is scrolled
+                response.put("groupItems", com.tenderpocket.utils.AssignmentSummary.groupItems(
+                        matching, "executive".equals(groupBy), group, Math.max(groupOffset, 0), perGroup));
+                return ResponseEntity.ok(response);
+            }
             List<Map<String, Object>> groups = new ArrayList<>();
-            for (com.tenderpocket.utils.AssignmentSummary.Group group : com.tenderpocket.utils.AssignmentSummary.groups(
-                    matching, "executive".equals(groupBy), Math.min(Math.max(groupLimit, 1), 500))) {
+            for (com.tenderpocket.utils.AssignmentSummary.Group shown : com.tenderpocket.utils.AssignmentSummary.groups(
+                    matching, "executive".equals(groupBy), perGroup)) {
                 Map<String, Object> entry = new LinkedHashMap<>();
-                entry.put("name", group.name());
-                entry.put("count", group.count());
-                entry.put("items", group.items());
+                entry.put("name", shown.name());
+                entry.put("count", shown.count());
+                entry.put("items", shown.items());
                 groups.add(entry);
             }
             response.put("groups", groups);

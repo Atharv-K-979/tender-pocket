@@ -110,6 +110,23 @@ class AssignmentSummaryTest {
     }
 
     @Test
+    void theRestOfAGroupContinuesWhereItsCardStopped() {
+        List<TenderListSnapshot.Item> list = items(tender("A", "exec1", "mis1", null), tender("B", "exec2", null, null),
+                tender("C", "exec1", "mis1", null), tender("D", "exec1", null, null), tender("E", "exec1", "mis1", null));
+        List<String> all = AssignmentSummary.groups(list, true, 10).get(0).items().stream().map(c -> (String) c.get("id")).toList();
+        assertEquals(List.of("A", "C", "D", "E"), all);
+        List<String> first = AssignmentSummary.groups(list, true, 1).get(0).items().stream().map(c -> (String) c.get("id")).toList();
+        List<String> next = AssignmentSummary.groupItems(list, true, "exec1", 1, 2).stream().map(c -> (String) c.get("id")).toList();
+        List<String> last = AssignmentSummary.groupItems(list, true, "exec1", 3, 2).stream().map(c -> (String) c.get("id")).toList();
+        assertEquals(List.of("A"), first);
+        assertEquals(List.of("C", "D"), next);
+        assertEquals(List.of("E"), last);
+        assertEquals(List.of(), AssignmentSummary.groupItems(list, true, "exec1", 4, 2));
+        assertEquals(List.of("B", "D"), AssignmentSummary.groupItems(list, false, "system", 0, 5).stream().map(c -> (String) c.get("id")).toList());
+        assertEquals(List.of(), AssignmentSummary.groupItems(list, true, "nobody", 0, 5));
+    }
+
+    @Test
     void storedTimesAreReadAsTheBrowserReadsThem() {
         long indianNoon = LocalDateTime.of(2026, 12, 1, 12, 0).atZone(IST).toInstant().toEpochMilli();
         assertEquals(indianNoon, AssignmentSummary.browserTime("2026-12-01T12:00:00"));

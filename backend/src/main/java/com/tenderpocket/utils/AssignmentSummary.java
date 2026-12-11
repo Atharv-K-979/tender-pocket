@@ -143,6 +143,28 @@ public final class AssignmentSummary {
         return groups;
     }
 
+    /**
+     * More tenders of one group, from {@code offset}: a card lists its first tenders and loads the
+     * rest as it is scrolled, in the same order.
+     */
+    public static List<Map<String, Object>> groupItems(List<TenderListSnapshot.Item> items, boolean byExecutive,
+                                                       String name, int offset, int limit) {
+        List<Map<String, Object>> cards = new ArrayList<>();
+        int seen = 0;
+        for (TenderListSnapshot.Item item : items) {
+            Tender t = item.tender();
+            String key = byExecutive ? orDefault(t.getMisExecutive(), "Unassigned") : orDefault(t.getAssignedBy(), "system");
+            if (!key.equals(name) || seen++ < offset) {
+                continue;
+            }
+            cards.add(card(t));
+            if (cards.size() >= limit) {
+                break;
+            }
+        }
+        return cards;
+    }
+
     /** The fields a grouped card shows, named as in the tender list. */
     private static Map<String, Object> card(Tender t) {
         Map<String, Object> card = new LinkedHashMap<>();

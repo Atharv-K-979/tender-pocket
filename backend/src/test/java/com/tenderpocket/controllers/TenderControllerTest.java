@@ -1826,7 +1826,7 @@ public class TenderControllerTest {
         authenticate("admin", "Admin");
 
         Map<?, ?> flat = (Map<?, ?>) tenderController.getAssignments("Admin", "admin", null, null, null, null, null,
-                "scraped_at", "desc", "", "flat", "id", "asc", 1, 1, 100).getBody();
+                "scraped_at", "desc", "", "flat", "id", "asc", 1, 1, 100, null, 0).getBody();
         Map<?, ?> summary = (Map<?, ?>) flat.get("summary");
         assertEquals(2, summary.get("totalAssigned"));
         assertEquals(2, summary.get("activeExecutives"));
@@ -1834,9 +1834,20 @@ public class TenderControllerTest {
         assertEquals(List.of("T1"), ((List<Tender>) flat.get("tenders")).stream().map(Tender::getId).toList());
 
         Map<?, ?> grouped = (Map<?, ?>) tenderController.getAssignments("Admin", "admin", null, null, null, null, null,
-                "scraped_at", "desc", "", "executive", "assigned_at", "desc", 1, 10, 100).getBody();
+                "scraped_at", "desc", "", "executive", "assigned_at", "desc", 1, 10, 100, null, 0).getBody();
         List<Map<?, ?>> groups = (List<Map<?, ?>>) grouped.get("groups");
         assertEquals(2, groups.size());
         assertNull(grouped.get("tenders"), "the grouped views send no flat page");
+
+        // A scrolled card asks for the rest of its group: the same tenders, from where the card stopped
+        String name = (String) groups.get(0).get("name");
+        List<Map<?, ?>> shown = (List<Map<?, ?>>) groups.get(0).get("items");
+        Map<?, ?> rest = (Map<?, ?>) tenderController.getAssignments("Admin", "admin", null, null, null, null, null,
+                "scraped_at", "desc", "", "executive", "assigned_at", "desc", 1, 10, 100, name, 0).getBody();
+        assertEquals(shown, rest.get("groupItems"));
+        assertNull(rest.get("groups"));
+        Map<?, ?> after = (Map<?, ?>) tenderController.getAssignments("Admin", "admin", null, null, null, null, null,
+                "scraped_at", "desc", "", "executive", "assigned_at", "desc", 1, 10, 100, name, shown.size()).getBody();
+        assertEquals(List.of(), after.get("groupItems"));
     }
 }

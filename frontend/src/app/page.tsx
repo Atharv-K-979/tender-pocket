@@ -90,7 +90,7 @@ interface AssignmentAnswer {
   groups?: { name: string; count: number; items: Tender[] }[];
 }
 
-/** Tenders listed in each Work Summary group card; the rest are counted. */
+/** Tenders a Work Summary group card loads at a time; it loads the next ones when scrolled to its end. */
 const ASSIGNMENT_GROUP_LIMIT = 100;
 
 type TabType = 'dashboard' | 'status' | 'tenders' | 'analytics' | 'settings' | 'audit' | 'team' | 'work-summary' | 'approvals' | 'company-docs';
@@ -353,6 +353,8 @@ export default function Dashboard() {
   // The Status tab loads its own counts and page from the server; this goes up to make it load again.
   const [statusBoardReload, setStatusBoardReload] = useState(0);
   const [assignmentAnswer, setAssignmentAnswer] = useState<AssignmentAnswer | null>(null);
+  // The tenders of a Work Summary group card after its first ones, loaded as the card is scrolled (by group name)
+  const [groupMore, setGroupMore] = useState<Record<string, Tender[]>>({});
   const [filters, setFilters] = useState({ locations: [] as string[], sectors: [] as string[] });
   const [analytics, setAnalytics] = useState<any>(null);
   const [pendingApprovalsCount, setPendingApprovalsCount] = useState(0);
@@ -1022,6 +1024,44 @@ export default function Dashboard() {
     return result.ok && result.data?.success && Array.isArray(result.data.tenders) ? result.data.tenders : [];
   };
 
+  // What Work Summary shows now, and the further tenders its scrolled group cards have loaded
+  const assignmentShownRef = useRef<{ answer: AssignmentAnswer | null; query: string }>({ answer: null, query: '' });
+  const groupMoreRef = useRef<Record<string, Tender[]>>({});
+  const groupMoreBusyRef = useRef<Set<string>>(new Set());
+
+  /** A group's tenders from `offset`, `size` of them (fewer when the group ends); null when the request fails. */
+  const fetchGroupItems = async (queryString: string, name: string, offset: number, size: number): Promise<Tender[] | null> => {
+    const items: Tender[] = [];
+    while (items.length < size) {
+      const params = new URLSearchParams(queryString);
+      const chunk = Math.min(size - items.length, 500);
+      params.set('group', name);
+      params.set('groupOffset', String(offset + items.length));
+      params.set('groupLimit', String(chunk));
+      const res = await fetchWithAuth(`/api/tenders/assignments?${params.toString()}`);
+      if (!res.ok) return null;
+      const data = await res.json();
+      if (!data?.success || !Array.isArray(data.groupItems)) return null;
+      items.push(...data.groupItems);
+      if (data.groupItems.length < chunk) break;
+    }
+    return items;
+  };
+
+  /** The assignments changed while cards were scrolled: loads the same number of further tenders again. */
+  const reloadGroupMore = async (queryString: string) => {
+    const first = assignmentShownRef.current.answer?.groups ?? [];
+    for (const [name, more] of Object.entries(groupMoreRef.current)) {
+      if (more.length === 0) continue;
+      const group = first.find(g => g.name === name);
+      const items = group ? await fetchGroupItems(queryString, name, group.items.length, more.length).catch(() => null) : [];
+      if (assignmentShownRef.current.query !== queryString) return; // another view is open now
+      if (!items) continue;
+      groupMoreRef.current = { ...groupMoreRef.current, [name]: items };
+      setGroupMore(groupMoreRef.current);
+    }
+  };
+
   /**
    * Work Summary's assignments: the numbers over every assigned tender, plus the page of the flat
    * table or the groups of the grouped views. Admin: tenders currently Participating; MIS Team: the
@@ -1045,15 +1085,64 @@ export default function Dashboard() {
       params.set('page', String(query.assignPage));
       params.set('limit', String(query.assignLimit));
       params.set('groupLimit', String(ASSIGNMENT_GROUP_LIMIT));
-      const result = await fetchJsonWithEtag<AssignmentAnswer & { success?: boolean }>(fetchWithAuth, `/api/tenders/assignments?${params.toString()}`, responseCacheKey());
+      const queryString = params.toString();
+      const result = await fetchJsonWithEtag<AssignmentAnswer & { success?: boolean }>(fetchWithAuth, `/api/tenders/assignments?${queryString}`, responseCacheKey());
       if (epoch !== sessionEpochRef.current) return; // signed out meanwhile
       if (seq !== assignmentRequestSeq.current) return; // a newer request was sent meanwhile
       if (result.ok && result.data?.success && result.data.summary) {
+        const shown = assignmentShownRef.current;
+        if (shown.answer === result.data && shown.query === queryString) return; // nothing changed
+        assignmentShownRef.current = { answer: result.data, query: queryString };
         setAssignmentAnswer(result.data);
+        if (shown.query !== queryString) {
+          groupMoreRef.current = {};
+          setGroupMore({});
+        } else {
+          reloadGroupMore(queryString); // the same view with new data: the scrolled cards load again
+        }
       }
     } catch (e) {
       console.error('Failed to fetch assignments list:', e);
     }
+  };
+
+  /** A group card was scrolled to its end: loads its next tenders. */
+  const loadMoreOfGroup = async (name: string) => {
+    const { answer, query } = assignmentShownRef.current;
+    const group = answer?.groups?.find(g => g.name === name);
+    if (!group || groupMoreBusyRef.current.has(name)) return;
+    const loaded = group.items.length + (groupMoreRef.current[name]?.length ?? 0);
+    if (loaded >= group.count) return;
+    groupMoreBusyRef.current.add(name);
+    try {
+      const items = await fetchGroupItems(query, name, loaded, ASSIGNMENT_GROUP_LIMIT);
+      if (!items || assignmentShownRef.current.query !== query) return; // failed, or another view is open now
+      const before = groupMoreRef.current[name] ?? [];
+      const known = new Set([...group.items, ...before].map(t => t.id));
+      const fresh = items.filter(t => !known.has(t.id) && known.add(t.id));
+      // Nothing new although the card is not full: the list changed underneath; the next refresh puts it right.
+      if (fresh.length === 0 && items.length > 0) return;
+      groupMoreRef.current = { ...groupMoreRef.current, [name]: [...before, ...fresh] };
+      setGroupMore(groupMoreRef.current);
+    } catch (e) {
+      console.error('Failed to load more assignments:', e);
+    } finally {
+      groupMoreBusyRef.current.delete(name);
+    }
+  };
+
+  /** A group card's tenders: its first ones and the further ones it has loaded. */
+  const withGroupMore = <G extends { name: string; items: Tender[] }>(group: G): G => {
+    const more = groupMore[group.name];
+    if (!more || more.length === 0) return group;
+    const seen = new Set(group.items.map(t => t.id));
+    return { ...group, items: [...group.items, ...more.filter(t => !seen.has(t.id) && seen.add(t.id))] };
+  };
+
+  /** Loads a group card's next tenders when it is scrolled near its end. */
+  const onGroupScroll = (name: string) => (event: React.UIEvent<HTMLDivElement>) => {
+    const box = event.currentTarget;
+    if (box.scrollTop + box.clientHeight >= box.scrollHeight - 120) loadMoreOfGroup(name);
   };
 
   // Load the assignments again when Work Summary's search, view, sort or page change (typing waits 300 ms).
@@ -1279,6 +1368,9 @@ export default function Dashboard() {
       setRepoTotal(0);
       setListReady({ desk: false, repo: false, full: false });
       setAssignmentAnswer(null);
+      assignmentShownRef.current = { answer: null, query: '' };
+      groupMoreRef.current = {};
+      setGroupMore({});
       setAnalytics(null);
       setExecStats([]);
       setFilters({ locations: [], sectors: [] });
@@ -5927,7 +6019,7 @@ export default function Dashboard() {
                           ) : assignmentGroupBy === 'executive' ? (
                             /* GROUP BY EXECUTIVE VIEW */
                             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: '20px' }}>
-                              {assignmentGroups.map(({ name: exec, count, items }) => (
+                              {assignmentGroups.map(withGroupMore).map(({ name: exec, count, items }) => (
                                 <div key={exec} className="card" style={{ padding: '18px', borderRadius: '10px', background: 'var(--bg-card)', border: '1px solid var(--border-color)', display: 'flex', flexDirection: 'column' }}>
                                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid var(--border-color)', paddingBottom: '10px', marginBottom: '12px' }}>
                                     <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
@@ -5938,7 +6030,7 @@ export default function Dashboard() {
                                       {count} Tenders
                                     </span>
                                   </div>
-                                  <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', maxHeight: '350px', overflowY: 'auto' }}>
+                                  <div onScroll={onGroupScroll(exec)} style={{ display: 'flex', flexDirection: 'column', gap: '10px', maxHeight: '350px', overflowY: 'auto' }}>
                                     {items.map((item) => (
                                       <div key={item.id} style={{ padding: '10px', borderRadius: '6px', backgroundColor: 'var(--bg-subtle)', border: '1px solid var(--border-color)', display: 'flex', flexDirection: 'column', gap: '4px' }}>
                                         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
@@ -5986,7 +6078,7 @@ export default function Dashboard() {
                                     ))}
                                     {count > items.length && (
                                       <div style={{ fontSize: '11px', color: 'var(--text-muted)', textAlign: 'center', padding: '4px 0' }}>
-                                        Showing {items.length} of {count}. Use search or the Flat Table to see the rest.
+                                        Loading more...
                                       </div>
                                     )}
                                   </div>
@@ -5996,7 +6088,7 @@ export default function Dashboard() {
                           ) : (
                             /* GROUP BY ASSIGNER VIEW */
                             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: '20px' }}>
-                              {assignmentGroups.map(({ name: assigner, count, items }) => (
+                              {assignmentGroups.map(withGroupMore).map(({ name: assigner, count, items }) => (
                                 <div key={assigner} className="card" style={{ padding: '18px', borderRadius: '10px', background: 'rgba(255, 255, 255, 0.01)', border: '1px solid rgba(255, 255, 255, 0.04)', display: 'flex', flexDirection: 'column' }}>
                                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid rgba(255,255,255,0.05)', paddingBottom: '10px', marginBottom: '12px' }}>
                                     <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
@@ -6007,7 +6099,7 @@ export default function Dashboard() {
                                       {count} Assigned
                                     </span>
                                   </div>
-                                  <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', maxHeight: '350px', overflowY: 'auto' }}>
+                                  <div onScroll={onGroupScroll(assigner)} style={{ display: 'flex', flexDirection: 'column', gap: '10px', maxHeight: '350px', overflowY: 'auto' }}>
                                     {items.map((item) => (
                                       <div key={item.id} style={{ padding: '10px', borderRadius: '6px', backgroundColor: 'rgba(255,255,255,0.02)', border: '1px solid rgba(255,255,255,0.03)', display: 'flex', flexDirection: 'column', gap: '4px' }}>
                                         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
@@ -6055,7 +6147,7 @@ export default function Dashboard() {
                                     ))}
                                     {count > items.length && (
                                       <div style={{ fontSize: '11px', color: 'var(--text-muted)', textAlign: 'center', padding: '4px 0' }}>
-                                        Showing {items.length} of {count}. Use search or the Flat Table to see the rest.
+                                        Loading more...
                                       </div>
                                     )}
                                   </div>
