@@ -3,7 +3,7 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
-import { fetchJsonWithEtag, rememberTenderSummary, saveDashboardMemory, readDashboardMemory, clearClientCaches } from '@/lib/clientCache';
+import { fetchJsonWithEtag, forgetCachedJson, rememberTenderSummary, saveDashboardMemory, readDashboardMemory, clearClientCaches } from '@/lib/clientCache';
 import {
   Inbox,
   FileText,
@@ -2237,6 +2237,9 @@ export default function Dashboard() {
       if (data.success) {
         const plainStatus = dbStatusToPlainEnglish(newStatus);
         setTenders(prev => prev.map(t => t.id === tenderId ? { ...t, status: plainStatus as any } : t));
+        // The Status tab loads its own cards and page: it shows the new status at once, as it always did.
+        forgetCachedJson('/api/tenders/status-board');
+        if (listStateRef.current.activeTab === 'status') setStatusBoardReload(k => k + 1);
         if (selectedTender && selectedTender.id === tenderId) {
           setSelectedTender(prev => prev ? { ...prev, status: plainStatus as any } : null);
           // Refresh details & history since status changed
