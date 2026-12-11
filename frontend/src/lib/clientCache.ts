@@ -79,6 +79,22 @@ export async function fetchJsonWithEtag<T = unknown>(
   return { ok: response.ok, status: response.status, data, changed: true };
 }
 
+/**
+ * The last answer this user got for a URL, if any: a screen that was open before can show it at
+ * once while it asks the server again.
+ */
+export function peekCachedJson<T = unknown>(url: string, cacheKey: string): T | null {
+  const entry = etagEntries.get(`${cacheKey}|${url}`);
+  return entry ? (entry.data as T) : null;
+}
+
+/** Forgets the remembered answers of every URL that starts with the prefix (after the user changed their data). */
+export function forgetCachedJson(urlPrefix: string) {
+  for (const key of [...etagEntries.keys()]) {
+    if (key.includes(`|${urlPrefix}`)) etagEntries.delete(key);
+  }
+}
+
 // ── Tender summaries (list row -> tender page) ────────────────────────────────────────────
 
 const MAX_SUMMARIES = 500;

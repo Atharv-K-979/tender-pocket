@@ -38,6 +38,7 @@ import {
 import { Tender } from '@/lib/db';
 import { PIPELINE_STEPS, resolveTenderStageDetails } from '@/lib/tenderStatus';
 import { getClassificationDisplay, getSourceBadgeLabel } from '@/lib/tenderClassification';
+import { fetchJsonWithEtag, peekCachedJson } from '@/lib/clientCache';
 
 /** The server's answer for the board: every card's count and the requested page of tenders. */
 interface StatusBoardAnswer {
@@ -105,12 +106,8 @@ export default function StatusDashboard({
 
   // The server counts the cards and sends only the page shown. Changes that come together (opening
   // the tab, a filter and the page reset it causes) load once; typing in the search box waits 300 ms.
-  const [board, setBoard] = useState<StatusBoardAnswer | null>(null);
-  const boardRequestSeq = useRef(0);
-  const lastBoardSearch = useRef(searchQuery);
-  useEffect(() => {
-    const searchChanged = lastBoardSearch.current !== searchQuery;
-    lastBoardSearch.current = searchQuery;
+  const boardCacheKey = `${currentUser?.username || ''}|${currentUser?.role || ''}`;
+  const boardUrl = useMemo(() => {
     const params = new URLSearchParams(listQuery);
     params.set('card', selectedCardKey);
     params.set('category', categoryFilter);
@@ -121,21 +118,35 @@ export default function StatusDashboard({
     params.set('boardOrder', sortOrder);
     params.set('page', String(currentPage));
     params.set('limit', String(pageSize));
+    return `/api/tenders/status-board?${params.toString()}`;
+  }, [listQuery, selectedCardKey, categoryFilter, executiveFilter, searchQuery, urgencyFilter, sortBy, sortOrder, currentPage, pageSize]);
+  // A view that was loaded before (the tab opened again, or Back from a tender) shows its last
+  // answer at once, as the page always did, and loads again behind it.
+  const [board, setBoard] = useState<StatusBoardAnswer | null>(() => peekCachedJson<StatusBoardAnswer>(boardUrl, boardCacheKey));
+  const boardRequestSeq = useRef(0);
+  const lastBoardSearch = useRef(searchQuery);
+  useEffect(() => {
+    const searchChanged = lastBoardSearch.current !== searchQuery;
+    lastBoardSearch.current = searchQuery;
+    const seq = ++boardRequestSeq.current; // from here on, answers to earlier requests are dropped
     const timer = setTimeout(async () => {
-      const seq = ++boardRequestSeq.current;
       try {
-        const res = await fetchWithAuth(`/api/tenders/status-board?${params.toString()}`);
-        if (!res.ok) throw new Error(`Status board request failed: ${res.status}`);
-        const data = await res.json();
-        if (seq !== boardRequestSeq.current || !data?.success) return; // a newer request was sent meanwhile
-        setBoard(data);
-        if (data.page < currentPage) setCurrentPage(data.page); // fewer pages now: show the last one
+        const result = await fetchJsonWithEtag<StatusBoardAnswer & { success?: boolean }>(fetchWithAuth, boardUrl, boardCacheKey);
+        if (seq !== boardRequestSeq.current) return; // the view changed meanwhile
+        if (!result.ok || !result.data?.success) {
+          if (!result.ok) console.error(`Status board request failed: ${result.status}`);
+          return;
+        }
+        setBoard(result.data);
+        if (result.data.page < currentPage) setCurrentPage(result.data.page); // fewer pages now: show the last one
       } catch (e) {
         console.error(e);
       }
     }, searchChanged ? 300 : 50);
     return () => clearTimeout(timer);
-  }, [reloadKey, listQuery, selectedCardKey, categoryFilter, executiveFilter, searchQuery, urgencyFilter, sortBy, sortOrder, currentPage, pageSize, fetchWithAuth]);
+    // boardUrl holds the page and the filters; searchQuery and currentPage are read as they were when it was built.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [reloadKey, boardUrl, boardCacheKey, fetchWithAuth]);
 
   // Today in IST
   const todayIST = useMemo(() => {
