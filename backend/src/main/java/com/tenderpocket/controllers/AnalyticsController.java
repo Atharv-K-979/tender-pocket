@@ -41,11 +41,19 @@ public class AnalyticsController {
         String role = WorkflowPermissions.role();
         String actor = WorkflowPermissions.username();
         String todayIST = java.time.ZonedDateTime.now(java.time.ZoneId.of("Asia/Kolkata")).toLocalDate().toString();
-        // The result depends only on which tenders the caller sees and on the data; analytics may be
-        // up to five minutes old, so one computation serves every refresh in that window. Roles that
-        // see every tender share one result instead of each user working out the same numbers.
+        // The result depends only on which tenders the caller sees and on the data. Roles that see
+        // every tender share one result instead of each user working out the same numbers.
         String cacheKey = analyticsScope(role, actor) + "|" + todayIST + "|" + LocalDate.now();
-        return ResponseEntity.ok(analyticsCache.getComputed(cacheKey, () -> computeAnalytics(role, actor, todayIST)));
+        // The counts are worked out again after every tender change, so they never lag behind what
+        // a user just did; the charts may be up to five minutes old.
+        Map<String, Object> metrics = metricsCache.get(cacheKey, com.tenderpocket.cache.DataVersion.tenders(),
+                () -> computeMetrics(role, actor, todayIST));
+        Map<String, Object> charts = chartsCache.getComputed(cacheKey, () -> computeCharts(role, actor, todayIST));
+        Map<String, Object> answer = new LinkedHashMap<>();
+        answer.put("success", true);
+        answer.put("metrics", metrics);
+        answer.putAll(charts);
+        return ResponseEntity.ok(answer);
     }
 
     /**
@@ -86,11 +94,16 @@ public class AnalyticsController {
         return t.getCurrentStage() != null && t.getCurrentStage().toUpperCase(Locale.ROOT).equals("SPEC_CLEARANCE");
     }
 
-    /** Analytics are shared for five minutes per group of tenders (see {@link #analyticsScope}). */
-    private final com.tenderpocket.cache.TtlCache<String, Map<String, Object>> analyticsCache =
+    /** The counts, per group of tenders (see {@link #analyticsScope}): rebuilt as soon as a tender changes. */
+    private final com.tenderpocket.cache.TtlCache<String, Map<String, Object>> metricsCache =
             new com.tenderpocket.cache.TtlCache<>(5 * 60_000, 500);
 
-    private com.tenderpocket.cache.TtlCache.Computed<Map<String, Object>> computeAnalytics(String userRole, String actor, String todayIST) {
+    /** The charts, per group of tenders: shared for five minutes. */
+    private final com.tenderpocket.cache.TtlCache<String, Map<String, Object>> chartsCache =
+            new com.tenderpocket.cache.TtlCache<>(5 * 60_000, 500);
+
+    /** The counts of the dashboard cards, from the tender list kept in memory. */
+    private Map<String, Object> computeMetrics(String userRole, String actor, String todayIST) {
 
         boolean isExec = isExecutiveRole(userRole);
         boolean isSpec = isSpecRole(userRole);
@@ -188,6 +201,52 @@ public class AnalyticsController {
         int totalTenders = tenders.size();
         int tpcTotalCount = totalTenders;
 
+        List<Map<String, Object>> statusRows = new ArrayList<>();
+        statusRows.add(Map.of("status", "New", "count", issuedCount, "total_val", valNew));
+        statusRows.add(Map.of("status", "Participating", "count", participatingCount, "total_val", valPart));
+        statusRows.add(Map.of("status", "Not Participating", "count", notParticipatingCount, "total_val", valNotPart));
+        statusRows.add(Map.of("status", "Lapsed", "count", lapsedCount, "total_val", valLapsed));
+        statusRows.add(Map.of("status", "Submitted", "count", filedCount, "total_val", valFiled));
+        statusRows.add(Map.of("status", "Won", "count", awardedCount, "total_val", valWon));
+        statusRows.add(Map.of("status", "Lost", "count", notAwardedCount, "total_val", valLost));
+        statusRows.add(Map.of("status", "Missed Deadline", "count", nonSubmissionLossCount, "total_val", valMissedDead));
+        Map<String, Object> metrics = new HashMap<>();
+        metrics.put("totalEmails", 12);
+        metrics.put("totalTenders", totalTenders);
+        metrics.put("issuedCount", issuedCount);
+        metrics.put("participatingCount", participatingCount);
+        metrics.put("notParticipatingCount", notParticipatingCount);
+        metrics.put("lapsedCount", lapsedCount);
+        metrics.put("t2_3DaysCount", t2_3DaysCount);
+        metrics.put("t2TodayCount", t2TodayCount);
+        metrics.put("filedCount", filedCount);
+        metrics.put("awardedCount", awardedCount);
+        metrics.put("notAwardedCount", notAwardedCount);
+        metrics.put("nonSubmissionLossCount", nonSubmissionLossCount);
+        metrics.put("nonParticipationLossCount", nonParticipationLossCount);
+        metrics.put("specTotalCount", specTotalCount);
+        metrics.put("specPendingCount", specPendingCount);
+        metrics.put("specApprovedCount", specApprovedCount);
+        metrics.put("specRejectedCount", specRejectedCount);
+        metrics.put("tpcTotalCount", tpcTotalCount);
+        metrics.put("tpcPendingCount", tpcPendingCount);
+        metrics.put("tpcApprovedCount", tpcApprovedCount);
+        metrics.put("tpcRejectedCount", tpcRejectedCount);
+        if ("Brochure Team".equals(WorkflowPermissions.canonicalRole(userRole))) {
+            long brochurePendingCount = tenderRepository.countByBrochureStatus(WorkflowSyncService.BROCHURE_PENDING);
+            long brochureUploadedCount = tenderRepository.countByBrochureStatus(WorkflowSyncService.BROCHURE_UPLOADED);
+            metrics.put("brochurePendingCount", brochurePendingCount);
+            metrics.put("brochureUploadedCount", brochureUploadedCount);
+            metrics.put("brochureTotalCount", brochurePendingCount + brochureUploadedCount);
+        }
+        metrics.put("status", statusRows);
+        return metrics;
+    }
+
+    /** The charts: deadlines, sectors, authorities and value brackets, counted by the database. */
+    private com.tenderpocket.cache.TtlCache.Computed<Map<String, Object>> computeCharts(String userRole, String actor, String todayIST) {
+        boolean isExec = isExecutiveRole(userRole);
+
         // Query database value brackets, sectors, authorities, and deadlines using native queries
         List<Map<String, Object>> sectorList = new ArrayList<>();
         List<Map<String, Object>> authorityList = new ArrayList<>();
@@ -275,49 +334,7 @@ public class AnalyticsController {
             complete = false;
         }
 
-        List<Map<String, Object>> statusRows = new ArrayList<>();
-        statusRows.add(Map.of("status", "New", "count", issuedCount, "total_val", valNew));
-        statusRows.add(Map.of("status", "Participating", "count", participatingCount, "total_val", valPart));
-        statusRows.add(Map.of("status", "Not Participating", "count", notParticipatingCount, "total_val", valNotPart));
-        statusRows.add(Map.of("status", "Lapsed", "count", lapsedCount, "total_val", valLapsed));
-        statusRows.add(Map.of("status", "Submitted", "count", filedCount, "total_val", valFiled));
-        statusRows.add(Map.of("status", "Won", "count", awardedCount, "total_val", valWon));
-        statusRows.add(Map.of("status", "Lost", "count", notAwardedCount, "total_val", valLost));
-        statusRows.add(Map.of("status", "Missed Deadline", "count", nonSubmissionLossCount, "total_val", valMissedDead));
-        Map<String, Object> metrics = new HashMap<>();
-        metrics.put("totalEmails", 12);
-        metrics.put("totalTenders", totalTenders);
-        metrics.put("issuedCount", issuedCount);
-        metrics.put("participatingCount", participatingCount);
-        metrics.put("notParticipatingCount", notParticipatingCount);
-        metrics.put("lapsedCount", lapsedCount);
-        metrics.put("t2_3DaysCount", t2_3DaysCount);
-        metrics.put("t2TodayCount", t2TodayCount);
-        metrics.put("filedCount", filedCount);
-        metrics.put("awardedCount", awardedCount);
-        metrics.put("notAwardedCount", notAwardedCount);
-        metrics.put("nonSubmissionLossCount", nonSubmissionLossCount);
-        metrics.put("nonParticipationLossCount", nonParticipationLossCount);
-        metrics.put("specTotalCount", specTotalCount);
-        metrics.put("specPendingCount", specPendingCount);
-        metrics.put("specApprovedCount", specApprovedCount);
-        metrics.put("specRejectedCount", specRejectedCount);
-        metrics.put("tpcTotalCount", tpcTotalCount);
-        metrics.put("tpcPendingCount", tpcPendingCount);
-        metrics.put("tpcApprovedCount", tpcApprovedCount);
-        metrics.put("tpcRejectedCount", tpcRejectedCount);
-        if ("Brochure Team".equals(WorkflowPermissions.canonicalRole(userRole))) {
-            long brochurePendingCount = tenderRepository.countByBrochureStatus(WorkflowSyncService.BROCHURE_PENDING);
-            long brochureUploadedCount = tenderRepository.countByBrochureStatus(WorkflowSyncService.BROCHURE_UPLOADED);
-            metrics.put("brochurePendingCount", brochurePendingCount);
-            metrics.put("brochureUploadedCount", brochureUploadedCount);
-            metrics.put("brochureTotalCount", brochurePendingCount + brochureUploadedCount);
-        }
-        metrics.put("status", statusRows);
-
         return new com.tenderpocket.cache.TtlCache.Computed<>(Map.of(
-                "success", true,
-                "metrics", metrics,
                 "deadlines", deadlineList,
                 "sectors", sectorList,
                 "authorities", authorityList,

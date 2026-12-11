@@ -204,6 +204,21 @@ public class AnalyticsControllerTest {
     }
 
     @Test
+    void theCountsFollowATenderChangeAtOnce() {
+        listHolds(tender("T1", "New", day(10) + " 10:00:00", "exec1"));
+        assertEquals(1, metricsFor("admin", "Admin").get("issuedCount"));
+        assertEquals(1, metricsFor("admin", "Admin").get("issuedCount"));
+        verify(tenderListSnapshot, times(1)).items(anyString()); // nothing changed: counted once
+
+        // A user accepts the bid: the very next request shows it, without waiting for the five minutes.
+        listHolds(tender("T1", "Participating", day(10) + " 10:00:00", "exec1"));
+        com.tenderpocket.cache.DataVersion.tenderChanged("T1");
+        Map<?, ?> after = metricsFor("misteam", "MIS Team");
+        assertEquals(0, after.get("issuedCount"));
+        assertEquals(1, after.get("participatingCount"));
+    }
+
+    @Test
     void anExecutiveCountsOnlyTheirOwnTenders() {
         listHolds(tender("T1", "Participating", day(10) + " 10:00:00", "exec1"),
                 tender("T2", "Participating", day(10) + " 10:00:00", "exec2"),
