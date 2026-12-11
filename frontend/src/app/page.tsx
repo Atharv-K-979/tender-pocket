@@ -355,6 +355,8 @@ export default function Dashboard() {
   const [assignmentAnswer, setAssignmentAnswer] = useState<AssignmentAnswer | null>(null);
   // The tenders of a Work Summary group card after its first ones, loaded as the card is scrolled (by group name)
   const [groupMore, setGroupMore] = useState<Record<string, Tender[]>>({});
+  // The view, page and page size the shown Work Summary answer was loaded for
+  const [assignmentView, setAssignmentView] = useState<{ groupBy: string; page: number; limit: number } | null>(null);
   const [filters, setFilters] = useState({ locations: [] as string[], sectors: [] as string[] });
   const [analytics, setAnalytics] = useState<any>(null);
   const [pendingApprovalsCount, setPendingApprovalsCount] = useState(0);
@@ -1094,6 +1096,7 @@ export default function Dashboard() {
         if (shown.answer === result.data && shown.query === queryString) return; // nothing changed
         assignmentShownRef.current = { answer: result.data, query: queryString };
         setAssignmentAnswer(result.data);
+        setAssignmentView({ groupBy: query.assignmentGroupBy, page: query.assignPage, limit: query.assignLimit });
         if (shown.query !== queryString) {
           groupMoreRef.current = {};
           setGroupMore({});
@@ -1368,6 +1371,7 @@ export default function Dashboard() {
       setRepoTotal(0);
       setListReady({ desk: false, repo: false, full: false });
       setAssignmentAnswer(null);
+      setAssignmentView(null);
       assignmentShownRef.current = { answer: null, query: '' };
       groupMoreRef.current = {};
       setGroupMore({});
@@ -5805,7 +5809,11 @@ export default function Dashboard() {
                       // The server searches, sorts and pages the assignments; it sends the page or the groups shown.
                       const totalAssigns = assignmentAnswer?.total ?? 0;
                       const totalAssignPages = Math.ceil(totalAssigns / assignLimit) || 1;
-                      const startAssignIndex = (assignPage - 1) * assignLimit;
+                      // The rows on screen are the loaded answer's: its own page and size are named under them,
+                      // and another view's answer is never drawn in this view while the new one loads.
+                      const shownAssignLimit = assignmentView?.limit ?? assignLimit;
+                      const startAssignIndex = ((assignmentView?.page ?? assignPage) - 1) * shownAssignLimit;
+                      const assignViewLoading = assignmentView?.groupBy !== assignmentGroupBy;
                       const paginatedTenders = assignmentAnswer?.tenders ?? [];
                       const assignmentGroups = assignmentAnswer?.groups ?? [];
 
@@ -5884,7 +5892,11 @@ export default function Dashboard() {
                             )}
                           </div>
 
-                          {totalAssigns === 0 ? (
+                          {assignViewLoading ? (
+                            <div style={{ display: 'flex', justifyContent: 'center', padding: '40px 0' }}>
+                              <Loader2 className="animate-spin" size={32} style={{ color: 'var(--primary)' }} />
+                            </div>
+                          ) : totalAssigns === 0 ? (
                             <p style={{ color: 'var(--text-secondary)', fontSize: '14px', textAlign: 'center', padding: '40px 0' }}>No active assignments matching search filter.</p>
                           ) : assignmentGroupBy === 'flat' ? (
                             /* FLAT TABLE VIEW */
@@ -5970,7 +5982,7 @@ export default function Dashboard() {
                               {/* Pagination Footer */}
                               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '20px', flexWrap: 'wrap', gap: '12px' }}>
                                 <div style={{ fontSize: '13px', color: 'var(--text-muted)' }}>
-                                  Showing {startAssignIndex + 1} to {Math.min(startAssignIndex + assignLimit, totalAssigns)} of {totalAssigns} entries
+                                  Showing {startAssignIndex + 1} to {Math.min(startAssignIndex + shownAssignLimit, totalAssigns)} of {totalAssigns} entries
                                 </div>
                                 <div style={{ display: 'flex', gap: '6px' }}>
                                   <button
