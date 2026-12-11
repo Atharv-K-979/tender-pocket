@@ -57,7 +57,8 @@ public final class TtlCache<K, V> {
         return getComputed(key, 0L, loader);
     }
 
-    private V getComputed(K key, long version, Supplier<Computed<V>> loader) {
+    /** As {@link #getComputed(Object, Supplier)}, but an entry stored under a different {@code version} also counts as expired. */
+    public V getComputed(K key, long version, Supplier<Computed<V>> loader) {
         V cached = fresh(key, version);
         if (cached != null) {
             return cached;

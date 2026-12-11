@@ -3439,14 +3439,15 @@ public class TenderController {
         return ResponseEntity.ok(Map.of("success", true, "comment", comment));
     }
 
-    /** Executive statistics may be up to five minutes old; they are shared by every caller. */
+    /** Executive statistics are shared by every caller and worked out again after a tender change. */
     private final com.tenderpocket.cache.TtlCache<String, Map<String, Object>> statsCache =
             new com.tenderpocket.cache.TtlCache<>(5 * 60_000, 4);
 
     @GetMapping("/stats")
     public ResponseEntity<?> getStats() {
         if (!WorkflowPermissions.allowed(VIEW_TENDERS)) return WorkflowPermissions.denied();
-        return ResponseEntity.ok(statsCache.getComputed(LocalDate.now().toString(), this::computeStats));
+        return ResponseEntity.ok(statsCache.getComputed(LocalDate.now().toString(),
+                com.tenderpocket.cache.DataVersion.tenders(), this::computeStats));
     }
 
     private com.tenderpocket.cache.TtlCache.Computed<Map<String, Object>> computeStats() {
