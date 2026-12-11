@@ -52,6 +52,9 @@ public class ApprovalController {
     @Autowired
     private TenderRepository tenderRepository;
 
+    @Autowired(required = false)
+    private com.tenderpocket.services.ApprovalReconcileService approvalReconcileService;
+
     @Autowired
     private TenderCommentRepository commentRepository;
 
@@ -129,7 +132,8 @@ public class ApprovalController {
                     .body(Map.of("success", false, "error", "Access denied: MIS Team or Admin required"));
         }
 
-        // The stale/duplicate clean-up runs in the background (ApprovalReconcileService), not on reads.
+        // The clean-up runs in the background (ApprovalReconcileService); a read first takes in the changes made since its last run.
+        if (approvalReconcileService != null) approvalReconcileService.catchUp();
 
         String statusParam = (status != null && !status.isBlank()) ? status.trim().toUpperCase() : "PENDING";
 
@@ -274,7 +278,8 @@ public class ApprovalController {
                     .body(Map.of("success", false, "error", "Access denied: MIS Team or Admin required"));
         }
 
-        // The stale/duplicate clean-up runs in the background (ApprovalReconcileService), not on reads.
+        // The clean-up runs in the background (ApprovalReconcileService); a read first takes in the changes made since its last run.
+        if (approvalReconcileService != null) approvalReconcileService.catchUp();
 
         String statusParam = (status != null && !status.isBlank()) ? status.trim().toUpperCase() : "PENDING";
         boolean isAll = "ALL".equalsIgnoreCase(statusParam);

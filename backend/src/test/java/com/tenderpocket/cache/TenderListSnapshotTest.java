@@ -143,13 +143,13 @@ class TenderListSnapshotTest {
     /** A committed save made through the application. */
     private void save(Tender row) {
         table.put(row.getId(), copyOf(row));
-        DataVersion.tenderDataChangedAfterCommit(row.getId(), true);
+        DataVersion.tenderDataChangedAfterCommit(row.getId(), true, row.getId());
     }
 
     /** A committed delete made through the application. */
     private void delete(String id) {
         table.remove(id);
-        DataVersion.tenderDataChangedAfterCommit(id, true);
+        DataVersion.tenderDataChangedAfterCommit(id, true, id);
     }
 
     private void fill(int count, Random random) {
@@ -256,8 +256,8 @@ class TenderListSnapshotTest {
         fill(20, new Random(3));
         List<TenderListSnapshot.Item> before = list.items(TODAY);
 
-        DataVersion.tenderDataChangedAfterCommit(null, true);   // an approval request
-        DataVersion.tenderDataChangedAfterCommit(null, false);  // a comment
+        DataVersion.tenderDataChangedAfterCommit(null, true, null);   // an approval request
+        DataVersion.tenderDataChangedAfterCommit(null, false, null);  // a comment
 
         assertSame(before, list.items(TODAY));
         assertTrue(readsById.isEmpty());
@@ -470,7 +470,7 @@ class TenderListSnapshotTest {
         assertListMatchesTable(rebuilt.items(TODAY), TODAY);
         assertEquals(2, fullTableReads.get());
 
-        DataVersion.tenderDataChangedAfterCommit(null, false); // a comment rebuilds it too, as before
+        DataVersion.tenderDataChangedAfterCommit(null, false, null); // a comment rebuilds it too, as before
         rebuilt.items(TODAY);
         assertEquals(3, fullTableReads.get());
         assertEquals(0, everythingReads.get(), "the batch read is not used in this mode");

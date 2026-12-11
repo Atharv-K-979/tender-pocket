@@ -101,6 +101,27 @@ class ApprovalReconcileServiceTest {
     }
 
     @Test
+    void aReadRightAfterAChangeAlreadySeesTheRequestTheChangeNeeds() {
+        tender = tender("T-9", "Participating", "PAYMENT_APPROVAL");
+        tender.setPaymentStatus("Pending");
+        service.start();
+        try {
+            // "Submit for MIS Approval" saved the tender; the Approvals Center is opened at once.
+            com.tenderpocket.cache.DataVersion.tenderChanged("T-9");
+            service.catchUp();
+            assertEquals(1, rows.size(), "the request is there before the background run");
+            assertEquals(TenderWorkflowStage.PAYMENT_APPROVAL, rows.get(0).getStage());
+            assertEquals("PENDING", rows.get(0).getStatus());
+
+            writes.set(0);
+            service.catchUp();
+            assertEquals(0, writes.get(), "no change since: the next read does nothing");
+        } finally {
+            service.stop();
+        }
+    }
+
+    @Test
     void normalWinLossRequestIsOpenedOnceAndClosedWhenTheOutcomeIsRecorded() {
         tender = tender("T-1", "Submitted", "WIN_LOSS_PENDING");
         tender.setOutcomeStatus("Pending");
