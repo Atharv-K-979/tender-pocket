@@ -153,12 +153,12 @@ public class AuthController {
                     .body(Map.of("success", false, "error", "Access denied: Admin, MIS Team, Tender Executive, Clearance Team, or TPC Team only"));
         }
 
-        // The per-executive counts are statistics and may be up to five minutes old; the list itself is
-        // rebuilt as soon as a user account changes.
-        return ResponseEntity.ok(usersCache.get("managed", DataVersion.users(), this::computeManagedUsers));
+        // Worked out again as soon as a user account or a tender changes (both counters only go up, so
+        // their sum moves on with every change), so the per-executive counts are always current.
+        return ResponseEntity.ok(usersCache.get("managed", DataVersion.users() + DataVersion.tenders(), this::computeManagedUsers));
     }
 
-    /** User lists with per-executive statistics: five minutes at most, cleared on any account change. */
+    /** User lists with per-executive statistics, rebuilt after any account or tender change. */
     private final TtlCache<String, Map<String, Object>> usersCache = new TtlCache<>(5 * 60_000, 4);
 
     private Map<String, Object> computeManagedUsers() {
