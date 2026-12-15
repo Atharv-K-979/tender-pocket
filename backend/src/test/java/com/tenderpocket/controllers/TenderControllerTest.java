@@ -1805,4 +1805,49 @@ public class TenderControllerTest {
         List<Tender> tenders = (List<Tender>) listAsAdmin("scraped_at", "desc", null, null, null, null).get("tenders");
         assertEquals("Renamed tender", tenders.stream().filter(t -> "T1".equals(t.getId())).findFirst().orElseThrow().getTitle());
     }
+
+    @Test
+    void theStatusBoardCountsAndPagesTheTendersTheCallerMaySee() {
+        authenticate("exec1", "Tender Executive");
+
+        ResponseEntity<?> response = tenderController.getStatusBoard("Tender Executive", "exec1", null, null, null, null, null,
+                "scraped_at", "desc", null, "", "ALL", "", "", "due_date", "asc", 1, 20);
+        Map<?, ?> body = (Map<?, ?>) response.getBody();
+        assertEquals(1, ((Map<?, ?>) body.get("counts")).get("TOTAL"), "an executive sees only their own tenders");
+        assertEquals(1, body.get("total"));
+        List<Tender> tenders = (List<Tender>) body.get("tenders");
+        assertEquals("T1", tenders.get(0).getId());
+        assertNull(tenders.get(0).getTpcPurchasePrice(), "the TPC price stays hidden from executives");
+        assertEquals(50000.0, tender1.getTpcPurchasePrice(), "hidden on a copy, not on the shared list");
+    }
+
+    @Test
+    void workSummaryGetsItsNumbersAndOnlyThePageItShows() {
+        authenticate("admin", "Admin");
+
+        Map<?, ?> flat = (Map<?, ?>) tenderController.getAssignments("Admin", "admin", null, null, null, null, null,
+                "scraped_at", "desc", "", "flat", "id", "asc", 1, 1, 100, null, 0).getBody();
+        Map<?, ?> summary = (Map<?, ?>) flat.get("summary");
+        assertEquals(2, summary.get("totalAssigned"));
+        assertEquals(2, summary.get("activeExecutives"));
+        assertEquals(2, flat.get("total"));
+        assertEquals(List.of("T1"), ((List<Tender>) flat.get("tenders")).stream().map(Tender::getId).toList());
+
+        Map<?, ?> grouped = (Map<?, ?>) tenderController.getAssignments("Admin", "admin", null, null, null, null, null,
+                "scraped_at", "desc", "", "executive", "assigned_at", "desc", 1, 10, 100, null, 0).getBody();
+        List<Map<?, ?>> groups = (List<Map<?, ?>>) grouped.get("groups");
+        assertEquals(2, groups.size());
+        assertNull(grouped.get("tenders"), "the grouped views send no flat page");
+
+        // A scrolled card asks for the rest of its group: the same tenders, from where the card stopped
+        String name = (String) groups.get(0).get("name");
+        List<Map<?, ?>> shown = (List<Map<?, ?>>) groups.get(0).get("items");
+        Map<?, ?> rest = (Map<?, ?>) tenderController.getAssignments("Admin", "admin", null, null, null, null, null,
+                "scraped_at", "desc", "", "executive", "assigned_at", "desc", 1, 10, 100, name, 0).getBody();
+        assertEquals(shown, rest.get("groupItems"));
+        assertNull(rest.get("groups"));
+        Map<?, ?> after = (Map<?, ?>) tenderController.getAssignments("Admin", "admin", null, null, null, null, null,
+                "scraped_at", "desc", "", "executive", "assigned_at", "desc", 1, 10, 100, name, shown.size()).getBody();
+        assertEquals(List.of(), after.get("groupItems"));
+    }
 }

@@ -49,6 +49,9 @@ public final class DataVersion {
     /** Called after a committed change to a tender or an approval request. */
     private static final List<Runnable> WORKFLOW_LISTENERS = new CopyOnWriteArrayList<>();
 
+    /** Told which tender such a change was about (null: not known, possibly many); called before the listeners above. */
+    private static final List<java.util.function.Consumer<String>> WORKFLOW_TENDER_LISTENERS = new CopyOnWriteArrayList<>();
+
     /** True while the current thread runs work whose own changes must not notify the workflow listeners. */
     private static final ThreadLocal<Boolean> QUIET = ThreadLocal.withInitial(() -> Boolean.FALSE);
 
@@ -99,6 +102,14 @@ public final class DataVersion {
     }
 
     /**
+     * Registers a callback told the ID of the tender behind every committed tender or approval-request
+     * change (null when not known), just before the {@link #onWorkflowChange} callbacks run.
+     */
+    public static void onWorkflowTenderChange(java.util.function.Consumer<String> listener) {
+        WORKFLOW_TENDER_LISTENERS.add(listener);
+    }
+
+    /**
      * Marks tender data as changed right now, without saying which tenders: the tender list reads every
      * tender again. For writes that bypass JPA entity events and touch many rows; call it after the
      * update has committed. When the changed tender is known, call {@link #tenderChanged(String)} instead.
@@ -107,7 +118,7 @@ public final class DataVersion {
         TENDER_DATA.incrementAndGet();
         UNKNOWN_TENDER_CHANGES.incrementAndGet();
         TENDERS.incrementAndGet();
-        notifyWorkflowListeners();
+        notifyWorkflowListeners(null);
     }
 
     /**
@@ -121,7 +132,7 @@ public final class DataVersion {
         }
         TENDER_DATA.incrementAndGet();
         recordChangedTender(tenderId);
-        notifyWorkflowListeners();
+        notifyWorkflowListeners(tenderId);
     }
 
     /** Runs the task on this thread without notifying the workflow listeners about its own changes. */
@@ -139,15 +150,16 @@ public final class DataVersion {
      * @param tenderId       the changed tender's ID, or null when the changed row is not a tender
      *                       (an approval request or a comment)
      * @param workflowEntity true for a tender or an approval request
+     * @param workflowTenderId the tender a tender or approval-request change is about
      */
-    static void tenderDataChangedAfterCommit(String tenderId, boolean workflowEntity) {
+    static void tenderDataChangedAfterCommit(String tenderId, boolean workflowEntity, String workflowTenderId) {
         afterCommit(() -> {
             TENDER_DATA.incrementAndGet();
             if (tenderId != null) {
                 recordChangedTender(tenderId);
             }
             if (workflowEntity) {
-                notifyWorkflowListeners();
+                notifyWorkflowListeners(workflowTenderId);
             }
         });
     }
@@ -165,9 +177,16 @@ public final class DataVersion {
         afterCommit(USERS::incrementAndGet);
     }
 
-    private static void notifyWorkflowListeners() {
+    private static void notifyWorkflowListeners(String tenderId) {
         if (Boolean.TRUE.equals(QUIET.get())) {
             return;
+        }
+        for (java.util.function.Consumer<String> listener : WORKFLOW_TENDER_LISTENERS) {
+            try {
+                listener.accept(tenderId);
+            } catch (RuntimeException e) {
+                System.err.println("[DataVersion] Workflow change listener failed: " + e.getMessage());
+            }
         }
         for (Runnable listener : WORKFLOW_LISTENERS) {
             try {

@@ -22,7 +22,8 @@ public class DataChangeListener {
         } else {
             // Only a tender row changes the tender list; approval requests and comments are not in it.
             String tenderId = entity instanceof Tender tender ? tender.getId() : null;
-            DataVersion.tenderDataChangedAfterCommit(tenderId, entity instanceof Tender || entity instanceof TenderApprovalRequest);
+            String workflowTenderId = entity instanceof TenderApprovalRequest request ? request.getTenderId() : tenderId;
+            DataVersion.tenderDataChangedAfterCommit(tenderId, entity instanceof Tender || entity instanceof TenderApprovalRequest, workflowTenderId);
         }
     }
 }

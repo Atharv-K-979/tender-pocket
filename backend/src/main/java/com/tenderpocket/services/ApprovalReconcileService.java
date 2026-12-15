@@ -12,10 +12,13 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import java.util.*;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.stream.Collectors;
 
 /**
@@ -26,7 +29,8 @@ import java.util.stream.Collectors;
  * This clean-up used to run on every Approvals Center read (counts and list), which made the screen
  * scan every tender on each open. It now runs in the background instead: a few seconds after a
  * committed tender or approval-request change (at most every 15 seconds while changes keep coming),
- * and every 10 minutes as a safety net.
+ * and every 10 minutes as a safety net. A read of the Approvals Center that comes before that run first
+ * brings the changed tenders' requests up to date (see {@link #catchUp()}), so it shows them as it always did.
  *
  * A request is never closed while the "missing request" rules would open it again at once (for example a
  * tender at WIN_LOSS_PENDING whose outcome still has its starting value "None"). Without that check the two
@@ -67,9 +71,28 @@ public class ApprovalReconcileService {
     private final AtomicBoolean runRequested = new AtomicBoolean(false);
     private volatile long lastRunStartedMillis = 0L;
 
+    /** Tender and approval-request changes so far, and how many of them a finished run has covered. */
+    private final AtomicLong changes = new AtomicLong();
+    private final AtomicLong changesCovered = new AtomicLong();
+    /** The tenders changed since the last run, and whether a change did not say which tender (then: all). */
+    private final Set<String> changedTenderIds = ConcurrentHashMap.newKeySet();
+    private final AtomicBoolean unknownChange = new AtomicBoolean(false);
+    /** The catch-up run that readers are waiting for, if any. */
+    private CompletableFuture<Void> catchUpRun;
+
+    /** The longest a reader waits for the catch-up run before showing what is there. */
+    private static final long CATCH_UP_WAIT_SECONDS = 20;
+
     @PostConstruct
     void start() {
-        DataVersion.onWorkflowChange(this::requestRun);
+        DataVersion.onWorkflowTenderChange(id -> {
+            if (id == null) unknownChange.set(true);
+            else changedTenderIds.add(id);
+        });
+        DataVersion.onWorkflowChange(() -> {
+            changes.incrementAndGet();
+            requestRun();
+        });
         executor.scheduleWithFixedDelay(this::runSafely, FIRST_RUN_DELAY_SECONDS, PERIOD_SECONDS, TimeUnit.SECONDS);
     }
 
@@ -97,11 +120,67 @@ public class ApprovalReconcileService {
 
     private void runSafely() {
         lastRunStartedMillis = System.currentTimeMillis();
+        long seen = changes.get();
+        // A full run covers every tender: the changes noted so far are included.
+        changedTenderIds.clear();
+        unknownChange.set(false);
         try {
             // The clean-up's own saves must not schedule yet another clean-up.
             DataVersion.runQuietly(this::reconcileStaleAndDuplicateApprovals);
+            changesCovered.accumulateAndGet(seen, Math::max);
         } catch (Throwable t) {
+            unknownChange.set(true);
             System.err.println("[ApprovalReconcile] Clean-up failed: " + t.getMessage());
+        }
+    }
+
+    /**
+     * Called by the Approvals Center reads. When tenders or approval requests changed since the last run,
+     * brings the requests of the changed tenders up to date now and waits for it, so a request made a
+     * moment ago is already in the answer (as when the clean-up ran on every read). Reads arriving
+     * together wait for the same run. Nothing to do: returns at once.
+     */
+    public void catchUp() {
+        for (int attempt = 0; attempt < 2 && changes.get() > changesCovered.get(); attempt++) {
+            CompletableFuture<Void> run;
+            synchronized (this) {
+                if (catchUpRun == null || catchUpRun.isDone()) {
+                    CompletableFuture<Void> next = new CompletableFuture<>();
+                    catchUpRun = next;
+                    try {
+                        executor.execute(() -> {
+                            try {
+                                runCatchUp();
+                            } finally {
+                                next.complete(null);
+                            }
+                        });
+                    } catch (RuntimeException e) {
+                        next.complete(null); // executor shut down
+                    }
+                }
+                run = catchUpRun;
+            }
+            try {
+                run.get(CATCH_UP_WAIT_SECONDS, TimeUnit.SECONDS);
+            } catch (Exception e) {
+                return; // slow or interrupted: show what is there; the background run follows
+            }
+        }
+    }
+
+    private void runCatchUp() {
+        long seen = changes.get();
+        boolean all = unknownChange.getAndSet(false);
+        Set<String> ids = new HashSet<>(changedTenderIds);
+        changedTenderIds.removeAll(ids);
+        try {
+            DataVersion.runQuietly(() -> reconcile(all ? null : ids));
+            changesCovered.accumulateAndGet(seen, Math::max);
+        } catch (Throwable t) {
+            changedTenderIds.addAll(ids);
+            if (all) unknownChange.set(true);
+            System.err.println("[ApprovalReconcile] Catch-up failed: " + t.getMessage());
         }
     }
 
@@ -174,6 +253,14 @@ public class ApprovalReconcileService {
     // ── Reconciliation (formerly run on every counts / pending read) ─────────
     // Not transactional: each save commits on its own, as it always has.
     public void reconcileStaleAndDuplicateApprovals() {
+        reconcile(null);
+    }
+
+    /**
+     * The clean-up. {@code onlyTenders}: the tenders whose missing requests are created (null: every
+     * tender); stale and duplicate pending requests are always checked in full.
+     */
+    private void reconcile(Collection<String> onlyTenders) {
         try {
             List<TenderApprovalRequest> pending = approvalRepository.findByStatusOrderByCreatedAtDesc("PENDING");
             if (!pending.isEmpty()) {
@@ -274,7 +361,8 @@ public class ApprovalReconcileService {
             }
 
             // ── Auto-reconcile active tenders that need pending approvals ──────────────
-            List<Tender> activeTenders = tenderRepository.findAll();
+            List<Tender> activeTenders = onlyTenders == null ? tenderRepository.findAll()
+                    : onlyTenders.isEmpty() ? List.of() : tenderRepository.findAllById(onlyTenders);
             for (Tender t : activeTenders) {
                 if (t.getStatus() != null && List.of("Won", "Lost", "Awarded", "Not Awarded", "Not Participating").contains(t.getStatus())) {
                     continue;
