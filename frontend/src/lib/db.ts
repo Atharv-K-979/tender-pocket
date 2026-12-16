@@ -320,7 +320,7 @@ export interface Tender {
   downloadedDocs?: string | null;
   original_url: string;
   originalUrl?: string | null;
-  status: 'Issued' | 'Participating' | 'Not Participating' | 'Lapsed (Unreviewed)' | 'Filed' | 'Awarded' | 'Not Awarded' | 'Business Loss due to Non-Submission' | 'Business Loss due to Non-Participation' | 'New' | 'Lapsed' | 'Submitted' | 'Won' | 'Lost' | 'Missed Deadline' | 'Missed Opportunity';
+  status: 'Issued' | 'Participating' | 'Not Participating' | 'Skipped' | 'Lapsed (Unreviewed)' | 'Filed' | 'Awarded' | 'Not Awarded' | 'Business Loss due to Non-Submission' | 'Business Loss due to Non-Participation' | 'New' | 'Lapsed' | 'Submitted' | 'Won' | 'Lost' | 'Missed Deadline' | 'Missed Opportunity';
   notes: string;
   scraped_at: string;
   entry_date?: string | null;

@@ -25,6 +25,7 @@ import {
   Send,
   Award
 } from 'lucide-react';
+import CancelRequestsQueue from './CancelRequestsQueue';
 import { canReviewAssignment, canonicalRole } from '@/lib/workflowAuthorization';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
@@ -1037,6 +1038,11 @@ export default function ApprovalsCenter({ currentUser, fetchWithAuth, onCountsCh
           Refresh
         </button>
       </div>
+
+      {/* Requests to cancel a tender: MIS Team and Admin approve (tender tagged Skipped) or reject */}
+      {(isAdmin || isMis) && (
+        <CancelRequestsQueue fetchWithAuth={fetchWithAuth} showToast={showToast} />
+      )}
 
       {/* Admin Subheadings: Pending Approvals & Approvals History */}
       {isAdmin && (

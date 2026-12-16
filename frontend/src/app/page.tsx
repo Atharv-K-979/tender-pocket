@@ -2763,6 +2763,7 @@ export default function Dashboard() {
   const issuedTenders = analytics?.metrics?.issuedCount || 0;
   const participatingTenders = analytics?.metrics?.participatingCount || 0;
   const notParticipatingTenders = analytics?.metrics?.notParticipatingCount || 0;
+  const skippedTenders = analytics?.metrics?.skippedCount || 0;
   const lapsedTenders = analytics?.metrics?.lapsedCount || 0;
   
   const t2_3DaysCount = analytics?.metrics?.t2_3DaysCount || 0;
@@ -3379,6 +3380,18 @@ export default function Dashboard() {
                               <div className="metric-trend">Rejected & archived bids</div>
                             </div>
                           </div>
+
+                          {/* Skipped (cancel approved by MIS Team / Admin) */}
+                          <div className="card metric-card" onClick={() => handleMetricCardClick('Skipped')}>
+                            <div className="metric-icon-box rejected">
+                              <XCircle size={24} />
+                            </div>
+                            <div className="metric-info">
+                              <h3>Skipped</h3>
+                              <div className="metric-number">{skippedTenders}</div>
+                              <div className="metric-trend">Cancelled tenders, kept for record</div>
+                            </div>
+                          </div>
                         </section>
                       </div>
 
@@ -3697,6 +3710,7 @@ export default function Dashboard() {
                         <option value="New">New</option>
                         <option value="Participating">Participating</option>
                         <option value="Not Participating">Not Participating</option>
+                        <option value="Skipped">Skipped</option>
                         <option value="Lapsed">Lapsed</option>
                         <option value="T2">Due Today (T2)</option>
                         <option value="T2-3 days">Due in 3 Days (T2-3)</option>
@@ -4142,7 +4156,8 @@ export default function Dashboard() {
                                   'Won': 'var(--accent-green)',
                                   'Lost': 'var(--text-secondary)',
                                   'Missed Deadline': 'var(--accent-red)',
-                                  'Missed Opportunity': '#ef4444'
+                                  'Missed Opportunity': '#ef4444',
+                                  'Skipped': '#94a3b8'
                                 };
                                 return <Cell key={`cell-${index}`} fill={stateColors[entry.status] || PIE_COLORS[index % PIE_COLORS.length]} />;
                               })}

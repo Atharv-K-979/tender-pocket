@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import db, { type Tender, addActivityLog } from '@/lib/db';
 import { workflowActor, workflowForbidden, canPerform, canonicalRole } from '@/lib/workflowAuthorization';
 import { localDocumentUrl } from '@/lib/technicalSpecificationBackend';
+import { isSkippedTender, SKIPPED_TENDER_ERROR } from '@/lib/skippedTender';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -427,6 +428,10 @@ export async function POST(
         success: false,
         error: 'Specification clearance is required before the bid package. Commercial pricing happens later, after EMD.'
       }, { status: 409 });
+    }
+
+    if (isSkippedTender(tender)) {
+      return NextResponse.json({ success: false, skipped: true, error: SKIPPED_TENDER_ERROR }, { status: 409 });
     }
 
     const storedStatus = String(tender.status || '');

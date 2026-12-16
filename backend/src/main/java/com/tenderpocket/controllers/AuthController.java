@@ -192,6 +192,7 @@ public class AuthController {
                 int submitted = 0;
                 int won = 0;
                 int lost = 0;
+                int skipped = 0;
 
                 for (TenderListSnapshot.Item item : tenders) {
                     Tender t = item.tender();
@@ -207,6 +208,7 @@ public class AuthController {
                             break;
                         case "Won": won++; break;
                         case "Lost": lost++; break;
+                        case "Skipped": skipped++; break;
                     }
                 }
 
@@ -216,7 +218,8 @@ public class AuthController {
                     "missed", missed,
                     "submitted", submitted,
                     "won", won,
-                    "lost", lost
+                    "lost", lost,
+                    "skipped", skipped
                 ));
             } else {
                 uMap.put("stats", null);
@@ -450,6 +453,7 @@ public class AuthController {
     private static String resolveTenderStatus(String status, String dueDate, String publishDate, String todayIST) {
         boolean hasPassedDueDate = dueDate != null && dueDate.split(" ")[0].compareTo(todayIST) < 0;
 
+        if ("Skipped".equalsIgnoreCase(status)) return "Skipped";
         if ("Awarded".equalsIgnoreCase(status)) return "Won";
         if ("Not Awarded".equalsIgnoreCase(status)) return "Lost";
         if ("Filed".equalsIgnoreCase(status)) return "Submitted";

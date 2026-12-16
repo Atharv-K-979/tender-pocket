@@ -37,6 +37,7 @@ import { Tender } from '@/lib/db';
 import { canPerform, canonicalRole, canReviewAssignment, isAuthorizedForEmdReceipt } from '@/lib/workflowAuthorization';
 import WorkflowPipelineStepper from '@/app/components/WorkflowPipelineStepper';
 import TenderDiscussion from '@/app/components/TenderDiscussion';
+import TenderCancelPanel from '@/app/components/TenderCancelPanel';
 import { areBidDocsGenerated, hasWorkingPathSaved, isBrochurePending, isBrochureUploaded } from '@/lib/tenderStatus';
 import { listDocumentVersions, type GeneratedDocKind } from '@/lib/documentVersions';
 import { classifyByRefNo, getClassificationDisplay, getClassificationLabel, getSourceBadgeLabel, getSourcePortalLabel } from '@/lib/tenderClassification';
@@ -1650,6 +1651,8 @@ export default function TenderDetailPage() {
   ) : false;
 
   const areDocsGenerated = selectedTender ? (isOutcomeState || areBidDocsGenerated(selectedTender)) : false;
+  // Cancelled (tagged Skipped): the tender is view only until Admin brings it back.
+  const isSkippedTender = selectedTender?.status === 'Skipped';
 
   // Every generated bid package and specification sheet is kept: the current one plus earlier versions.
   const renderDocVersions = (kind: GeneratedDocKind) => {
@@ -1849,6 +1852,19 @@ export default function TenderDetailPage() {
         ) : (
           /* Dynamic Content Stack */
           <div style={{ display: 'flex', flexDirection: 'column', gap: '28px' }}>
+
+            {/* Cancel tender (any step) / Skipped banner */}
+            <TenderCancelPanel
+              tenderId={String(selectedTender.id)}
+              tenderStatus={selectedTender.status}
+              currentUsername={currentUser?.username}
+              fetchWithAuth={fetchWithAuth}
+              showToast={showToast}
+              onTenderChanged={() => fetchTenderDetails(true)}
+            />
+
+            {/* A skipped tender is view only: every field and button below is disabled; links still open. */}
+            <fieldset disabled={isSkippedTender} className="skipped-lock" style={{ border: 0, padding: 0, margin: 0, minWidth: 0, display: 'flex', flexDirection: 'column', gap: '28px', opacity: isSkippedTender ? 0.85 : 1 }}>
             
             {/* ==================== SECTION 1: TENDER DETAILS ==================== */}
             <div style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}>
@@ -5398,6 +5414,7 @@ export default function TenderDetailPage() {
                 );
               })()}
             </div>
+            </fieldset>
           </div>
         )}
       </div>

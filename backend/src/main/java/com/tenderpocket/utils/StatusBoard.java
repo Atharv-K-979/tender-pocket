@@ -27,7 +27,7 @@ public final class StatusBoard {
             "TOTAL",
             "STAGE_1_ASSIGNMENT", "STAGE_2_TECH_SPEC", "STAGE_3_BID_PREP", "STAGE_4_EMD",
             "STAGE_5_DUAL_TRACK", "STAGE_6_SUBMISSION", "BROCHURE_PENDING",
-            "STAGE_7_EVALUATION", "STATUS_WON", "STATUS_LOST", "STATUS_NOT_PARTICIPATING");
+            "STAGE_7_EVALUATION", "STATUS_WON", "STATUS_LOST", "STATUS_NOT_PARTICIPATING", "STATUS_SKIPPED");
 
     private static final double HIGH_VALUE = 10_000_000; // 1 Crore
 
@@ -108,7 +108,7 @@ public final class StatusBoard {
     static Row row(TenderListSnapshot.Item item, String role, boolean seesTpcPrice, String todayIST, LocalDate today) {
         Tender t = item.tender();
         TenderPipelineStage stage = TenderPipelineStage.of(t, role, seesTpcPrice ? t.getTpcPurchasePrice() : null);
-        boolean open = !stage.isSubmitted() && !stage.isWon() && !stage.isLost();
+        boolean open = !stage.isSubmitted() && !stage.isWon() && !stage.isLost() && !"SKIPPED".equals(stage.stageKey());
         String due = t.getDueDate();
         boolean hasDue = due != null && !due.isEmpty();
         LocalDate dueDay = hasDue ? browserDate(due) : null;
@@ -137,7 +137,8 @@ public final class StatusBoard {
             case "STAGE_7_EVALUATION" -> ("SUBMITTED".equals(s.stageKey()) || s.isSubmitted()) && !s.isWon() && !s.isLost();
             case "STATUS_WON" -> s.isWon();
             case "STATUS_LOST" -> s.isLost();
-            case "STATUS_NOT_PARTICIPATING" -> s.isDeclined() || "Not Participating".equals(row.item().tender().getStatus());
+            case "STATUS_NOT_PARTICIPATING" -> (s.isDeclined() && !"SKIPPED".equals(s.stageKey())) || "Not Participating".equals(row.item().tender().getStatus());
+            case "STATUS_SKIPPED" -> "SKIPPED".equals(s.stageKey());
             default -> false;
         };
     }

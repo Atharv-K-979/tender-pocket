@@ -792,7 +792,7 @@ public class TenderController {
             case "submitted": return s.equals("submitted") || s.equals("filed");
             case "won": return s.equals("won") || s.equals("awarded");
             case "lost": return s.equals("lost") || s.equals("not awarded");
-            case "pending": return spec.equals("pending") || stage.toLowerCase(Locale.ROOT).contains("pending");
+            case "pending": return !s.equals("skipped") && (spec.equals("pending") || stage.toLowerCase(Locale.ROOT).contains("pending"));
             case "approved": return spec.equals("approved");
             case "rejected": return spec.equals("rejected") || s.equals("rejected");
             default: return s.equals(f);

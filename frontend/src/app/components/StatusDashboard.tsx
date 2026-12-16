@@ -33,7 +33,8 @@ import {
   Package,
   Check,
   BookOpen,
-  Loader2
+  Loader2,
+  Ban
 } from 'lucide-react';
 import { Tender } from '@/lib/db';
 import { PIPELINE_STEPS, resolveTenderStageDetails } from '@/lib/tenderStatus';
@@ -192,10 +193,11 @@ export default function StatusDashboard({
       const isSpecRejected = stage.stageKey === 'SPEC_REJECTED';
       const isAssignmentPending = stage.stageKey === 'ASSIGNMENT_PENDING' || stage.stageKey === 'NEW_UNREVIEWED';
 
-      const isClosingSoon = Boolean(t.due_date && t.due_date >= todayIST && new Date(t.due_date + 'T00:00:00+05:30') <= sevenDaysLater && !isSubmitted && !isWon && !isLost);
-      const isClosing3Days = Boolean(t.due_date && t.due_date >= todayIST && new Date(t.due_date + 'T00:00:00+05:30') <= threeDaysLater && !isSubmitted && !isWon && !isLost);
-      const isClosingToday = Boolean(t.due_date && t.due_date.startsWith(todayIST) && !isSubmitted && !isWon && !isLost);
-      const isOverdue = Boolean(t.due_date && t.due_date < todayIST && !isSubmitted && !isWon && !isLost);
+      const isSkipped = stage.stageKey === 'SKIPPED';
+      const isClosingSoon = Boolean(t.due_date && t.due_date >= todayIST && new Date(t.due_date + 'T00:00:00+05:30') <= sevenDaysLater && !isSubmitted && !isWon && !isLost && !isSkipped);
+      const isClosing3Days = Boolean(t.due_date && t.due_date >= todayIST && new Date(t.due_date + 'T00:00:00+05:30') <= threeDaysLater && !isSubmitted && !isWon && !isLost && !isSkipped);
+      const isClosingToday = Boolean(t.due_date && t.due_date.startsWith(todayIST) && !isSubmitted && !isWon && !isLost && !isSkipped);
+      const isOverdue = Boolean(t.due_date && t.due_date < todayIST && !isSubmitted && !isWon && !isLost && !isSkipped);
 
       // High value tender (> 1 Crore)
       const isHighValue = (t.estimated_cost || 0) >= 10000000;
@@ -234,7 +236,7 @@ export default function StatusDashboard({
   }, [board, todayIST, threeDaysLater, sevenDaysLater, currentUser]);
 
   // Canonical Workflow Status Cards
-  // Total Tenders + 7 Pipeline Steps + 3 Terminal / Out-of-Pipeline Statuses (Won, Lost, Not Participating)
+  // Total Tenders + 7 Pipeline Steps + 4 Terminal / Out-of-Pipeline Statuses (Won, Lost, Not Participating, Skipped)
   const stageCards = useMemo(() => {
     const count = (key: string) => board?.counts?.[key] ?? 0;
 
@@ -375,6 +377,17 @@ export default function StatusDashboard({
         icon: MinusCircle,
         iconColor: '#64748b',
         bgColor: 'rgba(100, 116, 139, 0.12)'
+      },
+      {
+        key: 'STATUS_SKIPPED',
+        title: 'Skipped',
+        group: 'OUTCOMES',
+        count: count('STATUS_SKIPPED'),
+        trend: 'Cancelled',
+        subText: 'Cancel approved by MIS / Admin',
+        icon: Ban,
+        iconColor: '#94a3b8',
+        bgColor: 'rgba(148, 163, 184, 0.14)'
       }
     ];
   }, [board]);
