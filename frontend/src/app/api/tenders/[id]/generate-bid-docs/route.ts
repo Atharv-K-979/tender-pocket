@@ -282,6 +282,66 @@ function generateDocxWithPython(
   return false;
 }
 
+// Stages a tender reaches only after its bid package: a regeneration leaves these as they are.
+const BID_STEP_PASSED_STAGES = [
+  'EMD_PAYMENT', 'EMD_PENDING', 'PAYMENT_APPROVAL', 'DUAL_TRACK', 'TPC_PRICING', 'MIS_PRICING',
+  'DOC_VERIFICATION', 'SUBMISSION_READY', 'SUBMISSION_PENDING', 'SUBMITTED', 'WIN_LOSS_PENDING',
+  'WON', 'LOST', 'UNABLE_TO_SUBMIT'
+];
+
+type BidDocEntry = { name: string; filename: string; local_path: string; created_date: string; version: string };
+
+/**
+ * Copies the bid package made before (Bid_Documents_<id>.pdf/.docx) to Bid_Documents_<id>_vN.* so a new
+ * generation never loses it. kept: the version given to the kept copy (0 when there was no bid yet);
+ * latest: the version number of the bid about to be generated.
+ */
+function keepPreviousBidVersion(id: string, docDir: string, tender: any): { kept: number; latest: number; entries: BidDocEntry[] } {
+  const kinds = [
+    { ext: 'pdf', label: 'PDF' },
+    { ext: 'docx', label: 'Word DOCX' }
+  ];
+  const prefix = `bid_documents_${id}_v`.toLowerCase();
+
+  let listed: any[] = [];
+  try {
+    const raw = tender.downloaded_docs || tender.downloadedDocs || '[]';
+    listed = typeof raw === 'string' ? JSON.parse(raw) : (Array.isArray(raw) ? raw : []);
+    if (!Array.isArray(listed)) listed = [];
+  } catch (_) { listed = []; }
+
+  // Highest kept version on disk or in the document list.
+  const names: string[] = [];
+  try { names.push(...fs.readdirSync(docDir)); } catch (_) {}
+  listed.forEach((d: any) => { if (d && d.filename) names.push(String(d.filename)); });
+  let highest = 0;
+  for (const name of names) {
+    const lower = name.toLowerCase();
+    if (!lower.startsWith(prefix)) continue;
+    const n = parseInt(lower.slice(prefix.length), 10);
+    if (Number.isFinite(n) && n > highest) highest = n;
+  }
+
+  const current = kinds.filter(k => fs.existsSync(path.join(docDir, `Bid_Documents_${id}.${k.ext}`)));
+  if (current.length === 0) return { kept: 0, latest: highest + 1, entries: [] };
+
+  const version = highest + 1;
+  const entries: BidDocEntry[] = [];
+  for (const k of current) {
+    const keptName = `Bid_Documents_${id}_v${version}.${k.ext}`;
+    fs.copyFileSync(path.join(docDir, `Bid_Documents_${id}.${k.ext}`), path.join(docDir, keptName));
+    const old = listed.find((d: any) => d && d.filename === `Bid_Documents_${id}.${k.ext}`);
+    entries.push({
+      name: `Generated Bid Documents v${version} (${k.label})`,
+      filename: keptName,
+      local_path: localDocumentUrl(id, keptName),
+      created_date: old?.created_date || new Date().toLocaleDateString('en-IN'),
+      version: String(version)
+    });
+  }
+  return { kept: version, latest: version + 1, entries };
+}
+
 export async function POST(
   request: Request,
   { params }: { params: Promise<{ id: string }> }
@@ -366,6 +426,16 @@ export async function POST(
       return NextResponse.json({
         success: false,
         error: 'Specification clearance is required before the bid package. Commercial pricing happens later, after EMD.'
+      }, { status: 409 });
+    }
+
+    const storedStatus = String(tender.status || '');
+    const storedStage = String(tender.current_stage || tender.currentStage || '').toUpperCase();
+    if (['Submitted', 'Filed', 'Won', 'Lost', 'Awarded', 'Not Awarded'].includes(storedStatus)
+        || ['SUBMITTED', 'WIN_LOSS_PENDING', 'WON', 'LOST'].includes(storedStage)) {
+      return NextResponse.json({
+        success: false,
+        error: 'This tender is already submitted, so its bid documents can no longer be generated again.'
       }, { status: 409 });
     }
 
@@ -469,6 +539,10 @@ export async function POST(
       specs: finalSpecs
     };
 
+    // A bid made before is kept as version N (Bid_Documents_<id>_vN.*); the new one takes the usual names.
+    const keptBidDocs = keepPreviousBidVersion(id, docDir, tender);
+    const bidVersion = keptBidDocs.latest;
+
     // 1. Generate and save PDF using Puppeteer
     const pdfFileName = `Bid_Documents_${id}.pdf`;
     const pdfFilePath = path.join(docDir, pdfFileName);
@@ -523,14 +597,16 @@ export async function POST(
       name: "Generated Bid Documents (Word DOCX)",
       filename: docFileName,
       local_path: docDownloadPath,
-      created_date: new Date().toLocaleDateString('en-IN')
+      created_date: new Date().toLocaleDateString('en-IN'),
+      version: String(bidVersion)
     };
 
     const bidPdfMeta = {
       name: "Generated Bid Documents (PDF)",
       filename: pdfFileName,
       local_path: pdfDownloadPath,
-      created_date: new Date().toLocaleDateString('en-IN')
+      created_date: new Date().toLocaleDateString('en-IN'),
+      version: String(bidVersion)
     };
 
     let currentDocs = [];
@@ -546,10 +622,15 @@ export async function POST(
     currentDocs = currentDocs.filter((d: any) => 
       d.local_path !== docDownloadPath && 
       d.local_path !== pdfDownloadPath &&
+      d.filename !== docFileName &&
+      d.filename !== pdfFileName &&
       d.name !== 'Technical Specification Sheet (Word DOCX)' &&
       d.name !== 'Technical Specification Sheet (PDF)' &&
       !d.filename?.startsWith('Technical_Specification_Sheet_')
     );
+    const keptPaths = new Set(keptBidDocs.entries.map(e => e.local_path));
+    currentDocs = currentDocs.filter((d: any) => !keptPaths.has(d.local_path));
+    currentDocs.push(...keptBidDocs.entries);
     currentDocs.push(bidDocsMeta);
     currentDocs.push(bidPdfMeta);
 
@@ -558,8 +639,12 @@ export async function POST(
       || (emdValue != null && Number(emdValue) === 0)
       || tender.payment_status === 'Exempt' || tender.paymentStatus === 'Exempt'
       || tender.emd_status === 'EXEMPT_SKIPPED';
-    const nextStage = emdExempt ? 'DUAL_TRACK' : 'EMD_PAYMENT';
-    const nextPayment = emdExempt ? 'Exempt' : (tender.payment_status || tender.paymentStatus || 'None');
+    // A regeneration never moves the tender back: once it is past the bid step, its step and EMD state stay.
+    const pastBidStep = keptBidDocs.kept > 0 && BID_STEP_PASSED_STAGES.includes(storedStage);
+    const nextStage = pastBidStep ? storedStage : (emdExempt ? 'DUAL_TRACK' : 'EMD_PAYMENT');
+    const nextPayment = pastBidStep
+      ? (tender.payment_status || tender.paymentStatus || 'None')
+      : (emdExempt ? 'Exempt' : (tender.payment_status || tender.paymentStatus || 'None'));
 
     // Bid package is step 3. EMD is step 4. Document verification waits until after EMD.
     try {
@@ -590,14 +675,16 @@ export async function POST(
 
         const docsJsonStr = JSON.stringify(currentDocs);
         const isAlreadyApproved = tender.payment_status === 'Approved' || tender.paymentStatus === 'Approved';
-        const paymentStatusToPatch = isAlreadyApproved ? undefined : (emdExempt ? 'Exempt' : undefined);
+        const paymentStatusToPatch = (isAlreadyApproved || pastBidStep) ? undefined : (emdExempt ? 'Exempt' : undefined);
 
         const patchPayload: Record<string, any> = {
           downloadedDocs: docsJsonStr,
-          downloaded_docs: docsJsonStr,
-          current_stage: nextStage,
-          currentStage: nextStage
+          downloaded_docs: docsJsonStr
         };
+        if (!pastBidStep) {
+          patchPayload.current_stage = nextStage;
+          patchPayload.currentStage = nextStage;
+        }
         if (paymentStatusToPatch) {
           patchPayload.payment_status = paymentStatusToPatch;
           patchPayload.paymentStatus = paymentStatusToPatch;
@@ -626,14 +713,21 @@ export async function POST(
 
     // Log the activity to activity_log
     try {
-      addActivityLog(username || 'executive', userRole || 'Tender Executive', 'Generated Bid Documents', id, 'Generated the bid package. Next step is EMD, or dual track when EMD is exempt.');
+      if (keptBidDocs.kept > 0) {
+        addActivityLog(username || 'executive', userRole || 'Tender Executive', 'Regenerated Bid Documents', id, `Generated version ${bidVersion} of the bid package. Earlier versions are kept.`);
+      } else {
+        addActivityLog(username || 'executive', userRole || 'Tender Executive', 'Generated Bid Documents', id, 'Generated the bid package. Next step is EMD, or dual track when EMD is exempt.');
+      }
     } catch (_) {}
 
     return NextResponse.json({
       success: true,
-      message: emdExempt
+      message: keptBidDocs.kept > 0
+        ? `Bid package version ${bidVersion} generated. Earlier versions are kept.`
+        : emdExempt
         ? 'Bid package generated. EMD is exempt, so pricing and document verification are now open.'
         : 'Bid package generated. Enter EMD payment details next. Pricing starts after EMD.',
+      version: bidVersion,
       downloadUrl: docDownloadPath,
       pdfDownloadUrl: pdfDownloadPath,
       specDownloadUrl: null,

@@ -17,4 +17,9 @@ public interface ObjectStorageService {
     void delete(String key);
 
     boolean isRemote();
+
+    /** The stored bytes of this key, or null when there is no such file. */
+    default byte[] read(String key) {
+        return null;
+    }
 }

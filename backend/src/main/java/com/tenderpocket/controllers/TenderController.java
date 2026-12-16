@@ -2926,6 +2926,12 @@ public class TenderController {
                         "error", "Technical specifications are already cleared. New PDF, DOCX, and XLSX files can only replace them through Clearance Team comply-with-deviations."
                 ));
             }
+            if ("Pending".equalsIgnoreCase(tender.getSpecVerificationStatus())) {
+                return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of(
+                        "success", false,
+                        "error", "The technical specification is with the Clearance Team for review. Wait for their decision before generating it again."
+                ));
+            }
         }
 
         if (file.isEmpty()) {
@@ -3128,6 +3134,11 @@ public class TenderController {
             List<Map<String, String>> newDocs = new ArrayList<>();
             newDocs.add(Map.of("name", "Uploaded Input (" + originalFilename + ")", "filename", savedFilename,
                     "local_path", inputDownloadUrl, "created_date", createdDate));
+            // A sheet made before is kept as version N; the new one takes the usual file names.
+            List<Map<String, String>> archivedSheets = archiveTechSpecSheets(tender);
+            newDocs.addAll(archivedSheets);
+            String sheetVersion = String.valueOf(
+                    nextVersion(tender.getDownloadedDocs(), archivedSheets, TECH_SPEC_STEM + "_v"));
             List<com.tenderpocket.services.SpecificationSheetContent.Product> sheets =
                     com.tenderpocket.services.SpecificationSheetContent.fromSourceRequirements(extractedClauses).stream()
                             .filter(product -> product.clauseCount() > 0).toList();
@@ -3165,11 +3176,11 @@ public class TenderController {
                 }
             }
             newDocs.add(Map.of("name", "Combined Technical Specifications (PDF)",
-                    "filename", pdfFileName, "local_path", pdfDownloadUrl, "created_date", createdDate));
+                    "filename", pdfFileName, "local_path", pdfDownloadUrl, "created_date", createdDate, "version", sheetVersion));
             newDocs.add(Map.of("name", "Combined Technical Specifications (DOCX)",
-                    "filename", docxFileName, "local_path", docxDownloadUrl, "created_date", createdDate));
+                    "filename", docxFileName, "local_path", docxDownloadUrl, "created_date", createdDate, "version", sheetVersion));
             newDocs.add(Map.of("name", "Combined Technical Specifications (XLSX)",
-                    "filename", xlsxFileName, "local_path", xlsxDownloadUrl, "created_date", createdDate));
+                    "filename", xlsxFileName, "local_path", xlsxDownloadUrl, "created_date", createdDate, "version", sheetVersion));
             for (var sheet : sheets) {
                 products.add(Map.of("productName", sheet.name(), "scheduleNumber", sheet.schedule(),
                         "clauseCount", sheet.clauseCount(), "pdfDownloadUrl", pdfDownloadUrl,
@@ -3184,10 +3195,13 @@ public class TenderController {
             tenderRepository.save(tender);
 
             // Audit Log
+            boolean regenerated = !archivedSheets.isEmpty();
             ActivityLog log = new ActivityLog(
-                    username, userRole, "Uploaded Technical Specification & Generated Documents", id,
+                    username, userRole, regenerated ? "Regenerated Technical Specification" : "Uploaded Technical Specification & Generated Documents", id,
                     new SimpleDateFormat("yyyy-MM-dd HH:mm:ss").format(new Date()),
-                    "Uploaded " + originalFilename + " and generated Technical Specification Sheet PDF, DOCX & XLSX outputs with " + extractedClauses.size() + " extracted clauses."
+                    (regenerated ? "Generated version " + sheetVersion + " of the Technical Specification Sheet from " + originalFilename + "; earlier versions are kept. "
+                            : "Uploaded " + originalFilename + " and generated Technical Specification Sheet PDF, DOCX & XLSX outputs. ")
+                            + extractedClauses.size() + " extracted clauses."
             );
             activityLogRepository.save(log);
 
@@ -3202,6 +3216,7 @@ public class TenderController {
             response.put("message", "Combined technical specifications generated for " + products.size() + " products.");
             response.put("status", resolveStatus(tender, LocalDate.now().toString()));
             response.put("clauseCount", totalClauses);
+            response.put("version", Integer.parseInt(sheetVersion));
 
             complianceProgressService.completeProducts(id, totalClauses, products, true);
             response.put("metrics", conversionMetrics.snapshot());
@@ -3224,6 +3239,150 @@ public class TenderController {
             failure.put("metrics", conversionMetrics != null ? conversionMetrics.snapshot() : Map.of());
             return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body(failure);
         }
+    }
+
+    private static final String TECH_SPEC_STEM = "Combined_Technical_Data_Sheet";
+    private static final String INPUT_DOC_PREFIX = "Uploaded Input (";
+
+    private List<Map<String, Object>> parseDownloadedDocs(String json) {
+        if (json == null || json.isBlank()) return new ArrayList<>();
+        try {
+            List<Map<String, Object>> docs = mapper.readValue(json, new TypeReference<List<Map<String, Object>>>() {});
+            return docs != null ? docs : new ArrayList<>();
+        } catch (Exception e) {
+            return new ArrayList<>();
+        }
+    }
+
+    /** The version the next kept copy gets: one more than the highest "{prefix}N." file already listed. */
+    private int nextVersion(String docsJson, List<Map<String, String>> extra, String prefix) {
+        int highest = 0;
+        java.util.regex.Pattern pattern = java.util.regex.Pattern.compile(
+                "^" + java.util.regex.Pattern.quote(prefix) + "(\\d+)\\.", java.util.regex.Pattern.CASE_INSENSITIVE);
+        List<Object> names = new ArrayList<>();
+        parseDownloadedDocs(docsJson).forEach(d -> names.add(d.get("filename")));
+        if (extra != null) extra.forEach(d -> names.add(d.get("filename")));
+        for (Object name : names) {
+            if (name == null) continue;
+            java.util.regex.Matcher m = pattern.matcher(name.toString());
+            if (m.find()) {
+                try { highest = Math.max(highest, Integer.parseInt(m.group(1))); } catch (NumberFormatException ignored) {}
+            }
+        }
+        return highest + 1;
+    }
+
+    /** The stored bytes of a tender document (S3 or the local folder), or null when it is not there. */
+    private byte[] readStoredDocument(String tenderId, String fileName) {
+        if (awsS3Enabled && objectStorageService != null && objectStorageService.isRemote()) {
+            try {
+                byte[] bytes = objectStorageService.read("tenders/" + tenderId + "/" + fileName);
+                if (bytes != null) return bytes;
+            } catch (Exception e) {
+                System.err.println("[TenderController] Could not read " + fileName + " of tender " + tenderId + " from S3: " + e.getMessage());
+            }
+        }
+        Path path = resolveSafeLocalPath(tenderId, fileName);
+        try {
+            return path != null && Files.isRegularFile(path) ? Files.readAllBytes(path) : null;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /**
+     * Copies the current combined specification sheets to "Combined_Technical_Data_Sheet_vN.*" so that a new
+     * generation never loses them. Returns the list entries of the kept copies (empty when there was no sheet yet).
+     */
+    private List<Map<String, String>> archiveTechSpecSheets(Tender tender) {
+        List<Map<String, Object>> docs = parseDownloadedDocs(tender.getDownloadedDocs());
+        String id = tender.getId();
+        int version = nextVersion(tender.getDownloadedDocs(), null, TECH_SPEC_STEM + "_v");
+        String[][] kinds = {
+                {".pdf", "PDF", "application/pdf"},
+                {".docx", "DOCX", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"},
+                {".xlsx", "XLSX", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"}
+        };
+        List<Map<String, String>> kept = new ArrayList<>();
+        for (String[] kind : kinds) {
+            String current = TECH_SPEC_STEM + kind[0];
+            Map<String, Object> entry = docs.stream()
+                    .filter(d -> current.equalsIgnoreCase(String.valueOf(d.get("filename"))))
+                    .findFirst().orElse(null);
+            if (entry == null) continue;
+            byte[] bytes = readStoredDocument(id, current);
+            if (bytes == null || bytes.length == 0) {
+                System.err.println("[TenderController] " + current + " of tender " + id + " is listed but not stored; nothing to keep.");
+                continue;
+            }
+            String keptName = TECH_SPEC_STEM + "_v" + version + kind[0];
+            persistDocument(id, keptName, bytes, kind[2]);
+            Object created = entry.get("created_date");
+            kept.add(Map.of(
+                    "name", "Combined Technical Specifications v" + version + " (" + kind[1] + ")",
+                    "filename", keptName,
+                    "local_path", "/documents/" + id + "/" + keptName,
+                    "created_date", created != null ? created.toString() : LocalDate.now().toString(),
+                    "version", String.valueOf(version)));
+        }
+        return kept;
+    }
+
+    /** A saved file handed to the upload code as if it had just been uploaded. */
+    private static final class StoredUpload implements org.springframework.web.multipart.MultipartFile {
+        private final String originalName;
+        private final byte[] bytes;
+        StoredUpload(String originalName, byte[] bytes) { this.originalName = originalName; this.bytes = bytes; }
+        @Override public String getName() { return "file"; }
+        @Override public String getOriginalFilename() { return originalName; }
+        @Override public String getContentType() { return null; }
+        @Override public boolean isEmpty() { return bytes.length == 0; }
+        @Override public long getSize() { return bytes.length; }
+        @Override public byte[] getBytes() { return bytes; }
+        @Override public java.io.InputStream getInputStream() { return new ByteArrayInputStream(bytes); }
+        @Override public void transferTo(File dest) throws java.io.IOException { Files.write(dest.toPath(), bytes); }
+    }
+
+    /**
+     * Runs the AI specification generation again on the file the executive uploaded last. The sheets made before
+     * are kept as earlier versions. Allowed until the Clearance Team has the specification for review.
+     */
+    @PostMapping("/{id}/regenerate-tech-spec")
+    public ResponseEntity<?> regenerateTechSpec(@PathVariable("id") String id) {
+        if (!WorkflowPermissions.allowed(UPLOAD_SPEC)) return WorkflowPermissions.denied();
+        Optional<Tender> opt = tenderRepository.findById(id);
+        if (opt.isEmpty()) {
+            return ResponseEntity.status(HttpStatus.NOT_FOUND).body(Map.of("success", false, "error", "Tender not found"));
+        }
+        Tender tender = opt.get();
+        Map<String, Object> input = null;
+        for (Map<String, Object> d : parseDownloadedDocs(tender.getDownloadedDocs())) {
+            String name = String.valueOf(d.get("name"));
+            String file = String.valueOf(d.get("filename"));
+            if (name.startsWith(INPUT_DOC_PREFIX) && file.toLowerCase(Locale.ROOT).startsWith("specification.")) {
+                input = d; // the last one listed is the latest upload
+            }
+        }
+        if (input == null) {
+            return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of("success", false,
+                    "error", "No saved specification file was found for this tender. Upload the file again to generate."));
+        }
+        String storedName = String.valueOf(input.get("filename"));
+        byte[] bytes = readStoredDocument(id, storedName);
+        if (bytes == null || bytes.length == 0) {
+            return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of("success", false,
+                    "error", "The saved specification file could not be read. Upload the file again to generate."));
+        }
+        String label = String.valueOf(input.get("name"));
+        String originalName = label.endsWith(")") ? label.substring(INPUT_DOC_PREFIX.length(), label.length() - 1) : storedName;
+        if (originalName.isBlank()) originalName = storedName;
+        // Keep the extension of the stored file, which decides how it is read.
+        String storedExt = storedName.substring(storedName.lastIndexOf('.'));
+        if (!originalName.toLowerCase(Locale.ROOT).endsWith(storedExt.toLowerCase(Locale.ROOT))) {
+            originalName = originalName + storedExt;
+        }
+        return uploadTechSpec(WorkflowPermissions.role(), WorkflowPermissions.username(), id,
+                new StoredUpload(originalName, bytes), null, null, null, null, null, null, null, null, null);
     }
 
     @PostMapping("/{id}/generate-tech-specs")

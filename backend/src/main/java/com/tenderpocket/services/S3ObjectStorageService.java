@@ -158,4 +158,16 @@ public class S3ObjectStorageService implements ObjectStorageService {
     public boolean isRemote() {
         return true;
     }
+
+    @Override
+    public byte[] read(String key) {
+        try {
+            return s3Client.getObjectAsBytes(GetObjectRequest.builder()
+                    .bucket(bucketName)
+                    .key(key)
+                    .build()).asByteArray();
+        } catch (NoSuchKeyException e) {
+            return null;
+        }
+    }
 }

@@ -38,6 +38,7 @@ import { canPerform, canonicalRole, canReviewAssignment, isAuthorizedForEmdRecei
 import WorkflowPipelineStepper from '@/app/components/WorkflowPipelineStepper';
 import TenderDiscussion from '@/app/components/TenderDiscussion';
 import { areBidDocsGenerated, hasWorkingPathSaved, isBrochurePending, isBrochureUploaded } from '@/lib/tenderStatus';
+import { listDocumentVersions, type GeneratedDocKind } from '@/lib/documentVersions';
 import { classifyByRefNo, getClassificationDisplay, getClassificationLabel, getSourceBadgeLabel, getSourcePortalLabel } from '@/lib/tenderClassification';
 import { fetchJsonWithEtag, getTenderSummary } from '@/lib/clientCache';
 
@@ -1334,9 +1335,10 @@ export default function TenderDetailPage() {
            name.endsWith('.txt') || name.endsWith('.xlsx') || name.endsWith('.xls');
   };
 
-  const handleTechSpecUpload = async (fileToUpload: File) => {
-    if (!selectedTender || !fileToUpload || techSpecUploadInFlight.current) return;
-    if (!isValidTechSpecFile(fileToUpload)) {
+  // fileToUpload null: generate again from the file uploaded last (earlier sheets are kept as versions).
+  const handleTechSpecUpload = async (fileToUpload: File | null) => {
+    if (!selectedTender || techSpecUploadInFlight.current) return;
+    if (fileToUpload && !isValidTechSpecFile(fileToUpload)) {
       showToast('Unsupported file format. Supported formats are PDF, DOCX, TXT, XLSX, and XLS.', 'error');
       return;
     }
@@ -1367,11 +1369,16 @@ export default function TenderDetailPage() {
     }, 1000);
 
     try {
-      const formData = new FormData();
-      formData.append('file', fileToUpload);
-      const response = await fetchWithAuth(`/api/tenders/${tenderId}/upload-tech-spec`, {
-        method: 'POST', body: formData,
-      });
+      let response: Response;
+      if (fileToUpload) {
+        const formData = new FormData();
+        formData.append('file', fileToUpload);
+        response = await fetchWithAuth(`/api/tenders/${tenderId}/upload-tech-spec`, {
+          method: 'POST', body: formData,
+        });
+      } else {
+        response = await fetchWithAuth(`/api/tenders/${tenderId}/regenerate-tech-spec`, { method: 'POST' });
+      }
       const data = await response.json();
 
       if (pollInterval) {
@@ -1610,7 +1617,7 @@ export default function TenderDetailPage() {
       setGeneratingBidDocs(false);
       
       if (data.success) {
-        showToast('Bid documents (Word & PDF) generated successfully!', 'success');
+        showToast(data.version > 1 ? (data.message || `Bid documents version ${data.version} generated.`) : 'Bid documents (Word & PDF) generated successfully!', 'success');
         setIsBidDocFormOpen(false);
         setSelectedTender(prev => prev ? {
           ...prev,
@@ -1643,6 +1650,31 @@ export default function TenderDetailPage() {
   ) : false;
 
   const areDocsGenerated = selectedTender ? (isOutcomeState || areBidDocsGenerated(selectedTender)) : false;
+
+  // Every generated bid package and specification sheet is kept: the current one plus earlier versions.
+  const renderDocVersions = (kind: GeneratedDocKind) => {
+    if (!selectedTender) return null;
+    const { current, earlier } = listDocumentVersions(selectedTender, kind);
+    if (earlier.length === 0) return null;
+    return (
+      <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', padding: '10px 12px', background: 'rgba(255, 255, 255, 0.02)', borderRadius: '8px', border: '1px solid var(--border-color)' }}>
+        <div style={{ fontSize: '11px', fontWeight: '700', color: 'var(--text-muted)', textTransform: 'uppercase' }}>
+          Version {current} is the latest · earlier versions
+        </div>
+        {earlier.map(v => (
+          <div key={v.version} style={{ display: 'flex', alignItems: 'center', gap: '10px', fontSize: '12px', flexWrap: 'wrap' }}>
+            <span style={{ fontWeight: '700', color: 'var(--text-primary)', minWidth: '28px' }}>v{v.version}</span>
+            {v.created && <span style={{ color: 'var(--text-muted)', fontSize: '11px' }}>{v.created}</span>}
+            {v.files.map(f => (
+              <a key={f.filename} href={getDocDownloadUrl(f.local_path)} target="_blank" rel="noreferrer" style={{ color: '#3b82f6', fontSize: '11.5px', textDecoration: 'none' }}>
+                {f.label}
+              </a>
+            ))}
+          </div>
+        ))}
+      </div>
+    );
+  };
 
   // Sequential Pipeline Stage Visibility:
   // When a tender is at stage 1, do not show remaining stages in the frontend to any user.
@@ -3124,6 +3156,20 @@ export default function TenderDetailPage() {
                             >
                               {uploadingTechSpec ? 'Generating...' : 'Upload & Generate Technical Specification'}
                             </button>
+                            {/(^|")Uploaded Input \(/.test((() => { const raw = selectedTender.downloaded_docs ?? selectedTender.downloadedDocs; return typeof raw === 'string' ? raw : JSON.stringify(raw || []); })()) && (
+                              <button
+                                className="btn btn-secondary"
+                                disabled={uploadingTechSpec}
+                                style={{ width: '100%', justifyContent: 'center', fontSize: '12px' }}
+                                onClick={async () => {
+                                  if (!window.confirm('Generate the technical specification again from the file uploaded last? Earlier versions are kept.')) return;
+                                  await handleTechSpecUpload(null);
+                                }}
+                              >
+                                Regenerate from the last uploaded file
+                              </button>
+                            )}
+                            {renderDocVersions('spec')}
                           </div>
                         ) : (
                           /* PHASE 2: SEND TO CLEARANCE TEAM */
@@ -3131,6 +3177,28 @@ export default function TenderDetailPage() {
                             <div style={{ display: 'flex', alignItems: 'center', gap: '6px', color: '#10b981', fontSize: '12px', fontWeight: '700' }}>
                               <span>✅ Technical Specification document has been created and attached.</span>
                             </div>
+
+                            {selectedTender.spec_verification_status !== 'Pending' && (
+                              <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                                <button
+                                  className="btn btn-secondary"
+                                  style={{ width: '100%', justifyContent: 'center', fontSize: '12.5px', opacity: uploadingTechSpec ? 0.7 : 1 }}
+                                  disabled={uploadingTechSpec}
+                                  onClick={async () => {
+                                    if (!window.confirm('Generate the technical specification again from the uploaded file? The current version is kept as an earlier version.')) return;
+                                    await handleTechSpecUpload(null);
+                                  }}
+                                >
+                                  {uploadingTechSpec ? 'Generating again...' : 'Regenerate Technical Specification'}
+                                </button>
+                                {uploadingTechSpec && techSpecProgress?.message && (
+                                  <div style={{ fontSize: '11.5px', color: 'var(--text-secondary)' }}>
+                                    {techSpecProgress.message}{typeof techSpecProgress.percent === 'number' ? ` (${techSpecProgress.percent}%)` : ''}
+                                  </div>
+                                )}
+                              </div>
+                            )}
+                            {renderDocVersions('spec')}
 
                             {selectedTender.spec_verification_status !== 'Pending' ? (
                               <>
@@ -3941,7 +4009,18 @@ export default function TenderDetailPage() {
                         >
                           <FileText size={13} /> View PDF Bundle
                         </a>
+                        {canPerform(currentUser?.role, 'generateBids') && !isOutcomeState && selectedTender.spec_verification_status === 'Approved' && (
+                          <button
+                            className="btn btn-secondary"
+                            style={{ fontSize: '11.5px', padding: '6px 14px', display: 'flex', alignItems: 'center', gap: '6px' }}
+                            disabled={generatingBidDocs}
+                            onClick={openBidDocForm}
+                          >
+                            Regenerate Bid Documents
+                          </button>
+                        )}
                       </div>
+                      {renderDocVersions('bid')}
 
                       {/* Working Folder Path (Documents Store) */}
                       <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', marginTop: '4px' }}>
@@ -5676,7 +5755,7 @@ export default function TenderDetailPage() {
                       <Loader2Icon className="animate-spin" size={14} /> Generating...
                     </>
                   ) : (
-                    'Generate Packages (15 Docs)'
+                    areDocsGenerated ? 'Regenerate Packages (new version)' : 'Generate Packages (15 Docs)'
                   )}
                 </button>
               </footer>
