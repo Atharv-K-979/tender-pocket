@@ -55,6 +55,10 @@ public class ApprovalController {
     @Autowired(required = false)
     private com.tenderpocket.services.ApprovalReconcileService approvalReconcileService;
 
+    /** Requests to cancel a tender: one more queue for MIS Team and Admin, counted as CANCELLATION. */
+    @Autowired(required = false)
+    private com.tenderpocket.repositories.TenderCancelRequestRepository cancelRequestRepository;
+
     @Autowired
     private TenderCommentRepository commentRepository;
 
@@ -105,6 +109,11 @@ public class ApprovalController {
         }
         counts.put("TOTAL", total);
         return counts;
+    }
+
+    private static void addCancellations(Map<String, Long> counts, long n) {
+        counts.put("CANCELLATION", n);
+        counts.merge("TOTAL", n, Long::sum);
     }
 
     private Double positivePrice(Object value) {
@@ -176,6 +185,23 @@ public class ApprovalController {
         Map<String, Long> pendingCounts = buildCountMap(pendingRows);
         Map<String, Long> historyCounts = buildCountMap(historyRows);
 
+        // Cancel requests waiting for MIS Team or Admin, and the ones they already handled.
+        long cancelPending = 0, cancelApproved = 0, cancelRejected = 0, cancelHistory = 0;
+        boolean showsCancellations = cancelRequestRepository != null
+                && com.tenderpocket.services.TenderCancelService.isApprover(role);
+        if (showsCancellations) {
+            cancelPending = cancelRequestRepository.countByStatus(com.tenderpocket.models.TenderCancelRequest.PENDING);
+            cancelApproved = cancelRequestRepository.countByStatus(com.tenderpocket.models.TenderCancelRequest.APPROVED)
+                    + cancelRequestRepository.countByStatus(com.tenderpocket.models.TenderCancelRequest.RESTORED);
+            cancelRejected = cancelRequestRepository.countByStatus(com.tenderpocket.models.TenderCancelRequest.REJECTED);
+            cancelHistory = cancelApproved + cancelRejected
+                    + cancelRequestRepository.countByStatus(com.tenderpocket.models.TenderCancelRequest.WITHDRAWN);
+            addCancellations(pendingCounts, cancelPending);
+            addCancellations(historyCounts, cancelHistory);
+            if ("PENDING".equals(statusParam)) addCancellations(counts, cancelPending);
+            else if ("HISTORY".equals(statusParam)) addCancellations(counts, cancelHistory);
+        }
+
         // Status counts for tabs (Pending vs History)
         List<Object[]> statusRows = approvalRepository.countByStatusForAdmin();
         Map<String, Long> statusCounts = new HashMap<>(Map.of(
@@ -200,6 +226,13 @@ public class ApprovalController {
                 + statusCounts.getOrDefault("CHANGES_REQUESTED", 0L);
         statusCounts.put("HISTORY", historyCount);
         statusCounts.put("TOTAL", totalStatus);
+        if (showsCancellations) {
+            statusCounts.merge("PENDING", cancelPending, Long::sum);
+            statusCounts.merge("APPROVED", cancelApproved, Long::sum);
+            statusCounts.merge("REJECTED", cancelRejected, Long::sum);
+            statusCounts.merge("HISTORY", cancelHistory, Long::sum);
+            statusCounts.merge("TOTAL", cancelPending + cancelHistory, Long::sum);
+        }
 
         // For non-admin roles, status counts must reflect their role/team queue, not global DB totals
         if (!"Admin".equalsIgnoreCase(role)) {

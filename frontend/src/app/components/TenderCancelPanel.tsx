@@ -44,6 +44,15 @@ interface Props {
   showToast: (message: string, type: 'success' | 'error') => void;
   /** Called after the tender changed (skipped, restored): the page reloads the tender. */
   onTenderChanged: () => void;
+  /**
+   * status: the Skipped and "cancel requested" banners (top of the page).
+   * action: the Cancel Tender button and its reason form (bottom of the tender page).
+   */
+  placement: 'status' | 'action';
+  /** Changes whenever either placement changed the cancel state, so both read it again. */
+  refreshKey?: number;
+  /** Called after this placement sent something (request, review, withdraw, restore). */
+  onStateChanged?: () => void;
 }
 
 function formatWhen(value?: string): string {
@@ -53,7 +62,7 @@ function formatWhen(value?: string): string {
   return d.toLocaleString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
 }
 
-export default function TenderCancelPanel({ tenderId, tenderStatus, currentUsername, fetchWithAuth, showToast, onTenderChanged }: Props) {
+export default function TenderCancelPanel({ tenderId, tenderStatus, currentUsername, fetchWithAuth, showToast, onTenderChanged, placement, refreshKey, onStateChanged }: Props) {
   const [state, setState] = useState<CancelState | null>(null);
   const [formOpen, setFormOpen] = useState(false);
   const [reason, setReason] = useState('');
@@ -82,7 +91,7 @@ export default function TenderCancelPanel({ tenderId, tenderStatus, currentUsern
     let active = true;
     fetchState().then(data => { if (active && data) setState(data); });
     return () => { active = false; };
-  }, [fetchState, tenderStatus]);
+  }, [fetchState, tenderStatus, refreshKey]);
 
   const post = async (url: string, body: Record<string, unknown> | null, done: (data: { message?: string; skipped?: boolean }) => void) => {
     if (busy) return;
@@ -104,6 +113,7 @@ export default function TenderCancelPanel({ tenderId, tenderStatus, currentUsern
     } finally {
       setBusy(false);
       load();
+      onStateChanged?.();
     }
   };
 
@@ -189,6 +199,7 @@ export default function TenderCancelPanel({ tenderId, tenderStatus, currentUsern
 
   // 1. Skipped tender
   if (state.skipped) {
+    if (placement !== 'status') return null;
     return (
       <div style={{ ...box, borderColor: 'rgba(148, 163, 184, 0.5)', background: 'rgba(148, 163, 184, 0.08)' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontWeight: 800, fontSize: '14px', color: 'var(--text-primary)' }}>
@@ -225,6 +236,7 @@ export default function TenderCancelPanel({ tenderId, tenderStatus, currentUsern
 
   // 2. A cancel request is waiting
   if (state.pending) {
+    if (placement !== 'status') return null;
     const p = state.pending;
     return (
       <div style={{ ...box, borderColor: 'rgba(245, 158, 11, 0.45)', background: 'rgba(245, 158, 11, 0.06)' }}>
@@ -267,11 +279,16 @@ export default function TenderCancelPanel({ tenderId, tenderStatus, currentUsern
   }
 
   // 3. Nothing waiting: the cancel button (and the last rejection, for the person who asked)
+  if (placement !== 'action') return null;
   if (!state.canRequest && !showRejected) return null;
   return (
-    <div style={box}>
+    // Space below so the floating session badge (bottom left) never covers the button.
+    <div style={{ ...box, padding: '20px', gap: '12px', marginBottom: '64px' }}>
+      <h3 style={{ margin: 0, fontSize: '14px', fontWeight: 700, color: 'var(--text-primary)', display: 'flex', alignItems: 'center', gap: '8px' }}>
+        <Ban size={15} style={{ color: '#ef4444' }} /> Cancel Tender
+      </h3>
       {showRejected && lastClosed && (
-        <div style={{ fontSize: '12.5px', color: 'var(--text-secondary)' }}>
+        <div style={{ fontSize: '12.5px', color: 'var(--text-secondary)', lineHeight: 1.5 }}>
           Your cancel request was rejected by <strong>{lastClosed.reviewedBy}</strong>
           {lastClosed.reviewedAt ? ` on ${formatWhen(lastClosed.reviewedAt)}` : ''}
           {lastClosed.reviewComment ? `: ${lastClosed.reviewComment}` : '.'}
@@ -279,12 +296,12 @@ export default function TenderCancelPanel({ tenderId, tenderStatus, currentUsern
       )}
       {state.canRequest && !formOpen && (
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px', flexWrap: 'wrap' }}>
-          <span style={{ fontSize: '12.5px', color: 'var(--text-secondary)' }}>
+          <span style={{ fontSize: '12.5px', color: 'var(--text-secondary)', lineHeight: 1.5 }}>
             {state.cancelsDirectly
               ? 'Cancel this tender at any step. It is tagged Skipped at once; nothing is deleted.'
               : 'Cancel this tender at any step. MIS Team or Admin approves the request; nothing is deleted.'}
           </span>
-          <button className="btn btn-secondary" style={{ display: 'flex', alignItems: 'center', gap: '6px', color: '#ef4444', borderColor: 'rgba(239, 68, 68, 0.4)' }} onClick={() => setFormOpen(true)}>
+          <button className="btn btn-secondary" style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: '6px', color: '#ef4444', borderColor: 'rgba(239, 68, 68, 0.4)' }} onClick={() => setFormOpen(true)}>
             <Ban size={14} /> Cancel Tender
           </button>
         </div>

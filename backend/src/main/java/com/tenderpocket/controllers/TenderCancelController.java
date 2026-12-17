@@ -120,20 +120,42 @@ public class TenderCancelController {
     }
 
     /** MIS Team and Admin: cancel requests by status (PENDING by default, or ALL), with tender details. */
+    /**
+     * status: PENDING (default), HISTORY (every handled request), ALL, or one outcome: APPROVED (also
+     * the ones later brought back), REJECTED, WITHDRAWN. search: part of the tender title, reference,
+     * authority or ID.
+     */
     @GetMapping("/cancel-requests")
-    public ResponseEntity<?> list(@RequestParam(value = "status", required = false, defaultValue = "PENDING") String status) {
+    public ResponseEntity<?> list(@RequestParam(value = "status", required = false, defaultValue = "PENDING") String status,
+                                  @RequestParam(value = "search", required = false) String search) {
         String role = WorkflowPermissions.role();
         if (!TenderCancelService.isApprover(role)) return WorkflowPermissions.denied();
         String s = status.trim().toUpperCase(Locale.ROOT);
-        List<TenderCancelRequest> requests = "ALL".equals(s)
-                ? cancelRepository.findAllByOrderByRequestedAtDesc()
-                : cancelRepository.findByStatusOrderByRequestedAtDesc(s);
+        List<TenderCancelRequest> requests = "PENDING".equals(s)
+                ? cancelRepository.findByStatusOrderByRequestedAtDesc(TenderCancelRequest.PENDING)
+                : cancelRepository.findAllByOrderByRequestedAtDesc().stream().filter(r -> switch (s) {
+                    case "ALL" -> true;
+                    case "HISTORY" -> !TenderCancelRequest.PENDING.equals(r.getStatus());
+                    case "APPROVED" -> TenderCancelRequest.APPROVED.equals(r.getStatus())
+                            || TenderCancelRequest.RESTORED.equals(r.getStatus());
+                    default -> s.equals(r.getStatus());
+                }).toList();
         Map<String, Tender> tenders = new HashMap<>();
         tenderRepository.findAllById(requests.stream().map(TenderCancelRequest::getTenderId).distinct().toList())
                 .forEach(t -> tenders.put(t.getId(), t));
-        List<Map<String, Object>> items = requests.stream().map(r -> toMap(r, tenders.get(r.getTenderId()))).toList();
+        String needle = search == null ? "" : search.trim().toLowerCase(Locale.ROOT);
+        List<Map<String, Object>> items = requests.stream()
+                .filter(r -> needle.isEmpty() || matches(r, tenders.get(r.getTenderId()), needle))
+                .map(r -> toMap(r, tenders.get(r.getTenderId())))
+                .toList();
         return ResponseEntity.ok(Map.of("success", true, "requests", items,
                 "pendingCount", cancelRepository.countByStatus(TenderCancelRequest.PENDING)));
+    }
+
+    private static boolean matches(TenderCancelRequest r, Tender t, String needle) {
+        java.util.function.Predicate<String> has = v -> v != null && v.toLowerCase(Locale.ROOT).contains(needle);
+        return has.test(r.getTenderId()) || has.test(r.getRequestedBy()) || has.test(r.getReason())
+                || (t != null && (has.test(t.getTitle()) || has.test(t.getRefNo()) || has.test(t.getAuthority())));
     }
 
     private static Map<String, Object> toMap(TenderCancelRequest r, Tender t) {

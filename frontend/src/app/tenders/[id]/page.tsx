@@ -341,6 +341,8 @@ export default function TenderDetailPage() {
   });
 
   const [toast, setToast] = useState<Toast>({ message: '', type: 'success', show: false });
+  // Bumped when the cancel banner or the Cancel Tender card changed the cancel state, so both reload it.
+  const [cancelPanelKey, setCancelPanelKey] = useState(0);
 
   const localEditsRef = useRef<any>({});
   localEditsRef.current = {
@@ -1853,7 +1855,7 @@ export default function TenderDetailPage() {
           /* Dynamic Content Stack */
           <div style={{ display: 'flex', flexDirection: 'column', gap: '28px' }}>
 
-            {/* Cancel tender (any step) / Skipped banner */}
+            {/* Skipped banner / cancel request waiting (the Cancel Tender button is at the bottom of the page) */}
             <TenderCancelPanel
               tenderId={String(selectedTender.id)}
               tenderStatus={selectedTender.status}
@@ -1861,6 +1863,9 @@ export default function TenderDetailPage() {
               fetchWithAuth={fetchWithAuth}
               showToast={showToast}
               onTenderChanged={() => fetchTenderDetails(true)}
+              placement="status"
+              refreshKey={cancelPanelKey}
+              onStateChanged={() => setCancelPanelKey(k => k + 1)}
             />
 
             {/* A skipped tender is view only: every field and button below is disabled; links still open. */}
@@ -5415,6 +5420,18 @@ export default function TenderDetailPage() {
               })()}
             </div>
             </fieldset>
+            {/* Cancel Tender, at the very bottom: any login can ask; MIS Team or Admin cancel at once */}
+            <TenderCancelPanel
+              tenderId={String(selectedTender.id)}
+              tenderStatus={selectedTender.status}
+              currentUsername={currentUser?.username}
+              fetchWithAuth={fetchWithAuth}
+              showToast={showToast}
+              onTenderChanged={() => fetchTenderDetails(true)}
+              placement="action"
+              refreshKey={cancelPanelKey}
+              onStateChanged={() => setCancelPanelKey(k => k + 1)}
+            />
           </div>
         )}
       </div>
