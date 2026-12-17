@@ -24,6 +24,45 @@ export function generateHtmlTemplates(data: any): string {
   const offeredModel = data.offeredModel || data.model || (isThemeA ? 'MBSC-03' : 'MWIC-04');
   const offeredMake = data.offeredMake || data.brand || 'MarkEn';
   const qty = data.qty || data.bid_qty || (isThemeA ? '67' : '1');
+  // Every product offered in the tender with its own model number; older callers send a single product.
+  const escapeCell = (value: unknown) => String(value ?? '')
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  const listedProducts: Array<{ name: string; quantity: string; modelNumber: string }> = Array.isArray(data.products)
+    ? data.products
+        .map((product: any) => ({
+          name: String(product?.name ?? '').trim(),
+          quantity: product?.quantity === null || product?.quantity === undefined || String(product.quantity).trim() === ''
+            ? '-' : String(product.quantity).trim(),
+          modelNumber: String(product?.modelNumber ?? '').trim() || '-'
+        }))
+        .filter((product: { name: string }) => product.name)
+    : [];
+  const offeredProducts = listedProducts.length > 0
+    ? listedProducts
+    : [{ name: String(productDescription), quantity: String(qty), modelNumber: String(offeredModel) }];
+  const renderOfferedProductsTable = () => `
+    <table class="data-table table-white-header">
+      <thead>
+        <tr>
+          <th style="width: 10%;" class="center">Sr no</th>
+          <th style="width: 40%;">List of quoted items</th>
+          <th style="width: 20%;">Model</th>
+          <th style="width: 20%;">Mfg. Brand / Make</th>
+          <th style="width: 10%;" class="center">Qty</th>
+        </tr>
+      </thead>
+      <tbody>
+        ${offeredProducts.map((product, index) => `
+        <tr>
+          <td class="center">${String(index + 1).padStart(2, '0')}</td>
+          <td><strong>${escapeCell(product.name)}</strong></td>
+          <td>${escapeCell(product.modelNumber)}</td>
+          <td>${escapeCell(offeredMake)}</td>
+          <td class="center">${escapeCell(product.quantity)}</td>
+        </tr>`).join('')}
+      </tbody>
+    </table>
+  `;
   const udyamNo = data.udyamNo || profile.udyamNo || 'MH23B0040110/UDYAM-MH-19-0016285';
   const localContentPct = data.localContentPercentage || profile.localContentPct || '100%';
   const localContentLocation = data.localContentLocation || profile.manufacturerAddress;
@@ -212,26 +251,7 @@ export function generateHtmlTemplates(data: any): string {
     <p class="justify">We <strong>${profile.shortName}</strong> who are established and reputable manufacturers or producers of <strong>Medical, Blood bank, hospital, & Cold Chain Equipment and Furniture</strong> having production facilities at <strong>${profile.manufacturerAddress}</strong>.</p>
     <p class="justify">We declare that we are original equipment Manufacturer (OEM) of quoted product.</p>
 
-    <table class="data-table table-white-header">
-      <thead>
-        <tr>
-          <th style="width: 10%;" class="center">Sr no</th>
-          <th style="width: 40%;">List of quoted items</th>
-          <th style="width: 20%;">Model</th>
-          <th style="width: 20%;">Mfg. Brand / Make</th>
-          <th style="width: 10%;" class="center">Qty</th>
-        </tr>
-      </thead>
-      <tbody>
-        <tr>
-          <td class="center">01</td>
-          <td><strong>${productDescription}</strong></td>
-          <td>${offeredModel}</td>
-          <td>${offeredMake}</td>
-          <td class="center">${qty}</td>
-        </tr>
-      </tbody>
-    </table>
+    ${renderOfferedProductsTable()}
 
     ${renderer.renderSignatoryBlock(renderOpts, { place, date: docDate })}
   `, {
@@ -257,6 +277,20 @@ export function generateHtmlTemplates(data: any): string {
     title: 'MANUFACTURER DECLARATION',
     docDate: docDate,
     pageClass: 'page-doc-3'
+  });
+
+  // Schedule of Offered Products: every product of the tender with its model number (follows the Bid Form)
+  const renderDocOfferedProducts = () => renderer.wrapPage(`
+    ${renderAddressBlock()}
+    ${renderSubjectRef('Schedule of Offered Products')}
+    <p><strong>${profile.salutation}</strong></p>
+    <p class="justify">With reference to the above mentioned bid, we hereby submit the list of products offered by us along with the offered model number and quantity of each product:</p>
+    ${renderOfferedProductsTable()}
+    ${renderer.renderSignatoryBlock(renderOpts, { place, date: docDate })}
+  `, {
+    title: 'SCHEDULE OF OFFERED PRODUCTS',
+    docDate: docDate,
+    pageClass: 'page-doc-offered-products'
   });
 
   // Doc 4: Bid Form
@@ -803,6 +837,7 @@ export function generateHtmlTemplates(data: any): string {
       renderDocOemDeclaration(),         // Page 2: OEM Declaration
       renderDocManufacturerDeclaration(),// Page 3: Manufacturer Declaration
       renderDocBidForm(),                // Page 4: Bid Form
+      renderDocOfferedProducts(),        // Schedule of Offered Products (every product with its model number)
       renderDocBidSecurity(),            // Page 5: Bid Security Declaration Form
       renderDocAcceptanceOfTerms(),      // Page 6: Acceptance of Tender Terms and Conditions
       renderDocSpareParts(),             // Page 7: Declaration for Availability of Spare Parts
@@ -824,6 +859,7 @@ export function generateHtmlTemplates(data: any): string {
     // Theme B (Marken Healthtech): Exact 14 documents (16 pages) confirmed from sample doc
     pages.push(
       renderDocBidForm(),           // Page 1: Bid Form
+      renderDocOfferedProducts(),   // Schedule of Offered Products (every product with its model number)
       renderDocBidSecurity(),       // Page 2: Bid Security Declaration Form
       renderDocBidderInfo(),        // Page 3: Bidder Information
       renderDocLocalContentP1(),    // Page 4: Declaration Certificate for Local Content (Page 1)

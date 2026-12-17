@@ -369,6 +369,41 @@ export async function POST(
       }, { status: 409 });
     }
 
+    // Every product of the tender goes into the bid documents with its own model number.
+    let tenderProducts: Array<{ name: string; quantity: number | null; modelNumber: string }> = [];
+    try {
+      const productHeaders: Record<string, string> = { 'Accept': 'application/json' };
+      const authH = request.headers.get('authorization');
+      if (authH) productHeaders['authorization'] = authH;
+      const productsRes = await fetch(`${backendUrl}/api/tenders/${encodeURIComponent(id)}/products`, {
+        headers: productHeaders,
+        cache: 'no-store'
+      });
+      const productsData = productsRes.ok ? await productsRes.json() : null;
+      if (productsData?.success && Array.isArray(productsData.products)) {
+        tenderProducts = productsData.products;
+      }
+    } catch (_) {}
+    if (tenderProducts.length === 0) {
+      return NextResponse.json({
+        success: false,
+        error: 'Could not read the products of this tender. Please try again.'
+      }, { status: 502 });
+    }
+    const productsWithoutModel = tenderProducts
+      .filter(product => !String(product.modelNumber || '').trim() || String(product.modelNumber).trim() === '-')
+      .map(product => product.name);
+    if (productsWithoutModel.length > 0) {
+      return NextResponse.json({
+        success: false,
+        error: `Enter the model number for each product before generating the bid documents. Missing for: ${productsWithoutModel.join(', ')}.`
+      }, { status: 409 });
+    }
+    const productQuantities = tenderProducts.map(product => product.quantity);
+    const totalProductQuantity = productQuantities.every(quantity => typeof quantity === 'number')
+      ? (productQuantities as number[]).reduce((sum, quantity) => sum + quantity, 0)
+      : null;
+
     const companyKey = (body.companyKey || (body.companyName?.toLowerCase().includes('healthtech') ? 'healthtech' : 'me')).toLowerCase();
     const orientation = ((body.orientation || '').toLowerCase() === 'landscape') ? 'landscape' : 'portrait';
     const isLandscape = orientation === 'landscape';
@@ -414,7 +449,7 @@ export async function POST(
     const rawBidDate = body.bidDate || metadata?.bidDate || tender.publish_date || tender.publishDate || new Date().toISOString();
     const effectiveBidDate = formatDate(rawBidDate);
     const effectiveDate = formatDate(body.date || rawBidDate);
-    const effectiveQty = body.qty || tender.bid_qty || tender.bidQty || metadata?.qty || '-';
+    const effectiveQty = body.qty || totalProductQuantity || tender.bid_qty || tender.bidQty || metadata?.qty || '-';
     const effectiveAuthority = body.authorityName || tender.authority || metadata?.authorityName || 'The Competent Authority';
     const effectiveDept = body.authorityDept || metadata?.authorityDept || '';
     const effectiveAddress = body.authorityAddress || tender.location || metadata?.authorityAddress || '';
@@ -431,7 +466,6 @@ export async function POST(
       authorityDept: effectiveDept,
       authorityAddress: effectiveAddress,
       offeredMake: body.offeredMake || (companyKey === 'healthtech' ? 'MarkEn' : 'MarkEn'),
-      offeredModel: body.offeredModel || '-',
       scheduleNo: body.scheduleNo || '',
       companyKey,
       orientation,
@@ -443,6 +477,11 @@ export async function POST(
       signatoryName: body.signatoryName || defaultCompany.signatoryName,
       signatoryDesignation: body.signatoryDesignation || defaultCompany.signatoryDesignation,
       ...body,
+      // The saved product list is the one source of the offered models.
+      products: tenderProducts,
+      offeredModel: tenderProducts.length === 1
+        ? String(tenderProducts[0].modelNumber).trim()
+        : tenderProducts.map(product => String(product.modelNumber).trim()).join(' / '),
       bidDate: effectiveBidDate,
       date: effectiveDate
     };

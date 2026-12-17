@@ -1725,7 +1725,10 @@ export default function TenderDetailPage() {
       authorityName: selectedTender.authority || '',
       authorityDept: '',
       authorityAddress: selectedTender.location || '',
-      productDescription: selectedTender.product_name_as_per_tender || selectedTender.title || '',
+      // With several products the scope names them all, e.g. "Deep Freezer, Ice-Lined Refrigerator and Voltage Stabilizer".
+      productDescription: productRows.length > 1
+        ? productRows.map(row => row.name.trim()).filter(Boolean).join(', ').replace(/, ([^,]*)$/, ' and $1')
+        : (selectedTender.product_name_as_per_tender || selectedTender.title || ''),
       requiredQuantity: selectedTender.bid_qty !== null && selectedTender.bid_qty !== undefined ? String(selectedTender.bid_qty) : '300',
       ...COMPANY_PRESETS.me
     });
@@ -1734,7 +1737,9 @@ export default function TenderDetailPage() {
 
   const handleGenerateBidDocs = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedTender) return;
+    if (!selectedTender || generatingBidDocs) return;
+    // Every product needs its model number before the bid documents are generated.
+    if (!(await confirmProductModels())) return;
 
     try {
       setGeneratingBidDocs(true);
@@ -5651,6 +5656,22 @@ export default function TenderDetailPage() {
                         />
                       </div>
                     </div>
+                  </div>
+
+                  {/* Products and model numbers shown in the bid documents */}
+                  <div>
+                    <h4 style={{ margin: '0 0 6px 0', fontSize: '12px', fontWeight: '700', textTransform: 'uppercase', color: 'var(--primary)' }}>Products and Model Numbers</h4>
+                    <p style={{ fontSize: '11.5px', color: 'var(--text-secondary)', margin: '0 0 10px 0' }}>
+                      Every product is listed in the bid documents with its model number and quantity. Check them before generating.
+                    </p>
+                    <TenderProductsEditor
+                      idPrefix="bid-products"
+                      rows={productRows}
+                      onChange={setProductRows}
+                      showModel={true}
+                      modelSuggestions={modelSuggestions}
+                      disabled={generatingBidDocs || savingProducts || productsLocked}
+                    />
                   </div>
 
                   {/* Bidder details */}
