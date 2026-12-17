@@ -1548,3 +1548,29 @@ h1, h2, h3, h4, h5, h6 {
   to { transform: translateY(0); opacity: 1; }
 }
 
+
+/* Skipped: tender cancelled through a cancel request (kept for record) */
+.tender-status-badge.skipped,
+.status-badge.Skipped {
+  background-color: #f1f5f9;
+  color: #475569;
+  border-color: #cbd5e1;
+  text-decoration: line-through;
+}
+
+[data-theme="dark"] .tender-status-badge.skipped,
+[data-theme="dark"] .status-badge.Skipped {
+  background-color: rgba(148, 163, 184, 0.15);
+  color: #cbd5e1;
+  border-color: rgba(148, 163, 184, 0.3);
+}
+
+/* Skipped tender: the workflow is view only, so show its controls as switched off */
+fieldset.skipped-lock:disabled button,
+fieldset.skipped-lock:disabled input,
+fieldset.skipped-lock:disabled select,
+fieldset.skipped-lock:disabled textarea {
+  cursor: not-allowed;
+  opacity: 0.55;
+  filter: grayscale(0.6);
+}

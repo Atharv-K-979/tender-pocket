@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { isTenderSkippedOnBackend, SKIPPED_TENDER_ERROR } from '@/lib/skippedTender';
 import fs from 'fs';
 import path from 'path';
 import db, { addActivityLog } from '@/lib/db';
@@ -40,6 +41,10 @@ export async function POST(
         { success: false, error: 'Only the assigned Tender Executive can upload EMD payment proof.' },
         { status: 403 }
       );
+    }
+
+    if (await isTenderSkippedOnBackend(request, id, getTokenFromRequest(request))) {
+      return NextResponse.json({ success: false, skipped: true, error: SKIPPED_TENDER_ERROR }, { status: 409 });
     }
 
     const rawName = file.name || 'receipt.pdf';

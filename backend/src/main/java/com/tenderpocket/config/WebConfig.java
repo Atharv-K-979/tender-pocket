@@ -1,7 +1,9 @@
 package com.tenderpocket.config;
 
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.web.servlet.config.annotation.InterceptorRegistry;
 import org.springframework.web.servlet.config.annotation.ResourceHandlerRegistry;
 import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 
@@ -12,6 +14,16 @@ public class WebConfig implements WebMvcConfigurer {
 
     @Value("${file.upload-dir:public/documents}")
     private String uploadDir;
+
+    @Autowired(required = false)
+    private SkippedTenderGuard skippedTenderGuard;
+
+    @Override
+    public void addInterceptors(InterceptorRegistry registry) {
+        if (skippedTenderGuard != null) {
+            registry.addInterceptor(skippedTenderGuard).addPathPatterns("/api/**");
+        }
+    }
 
     @Override
     public void addResourceHandlers(ResourceHandlerRegistry registry) {
