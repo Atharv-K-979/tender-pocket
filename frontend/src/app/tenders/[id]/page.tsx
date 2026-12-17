@@ -1411,6 +1411,16 @@ export default function TenderDetailPage() {
       }
 
       if (!response.ok || data.success !== true) {
+        if (Array.isArray(data.missingProducts) && data.missingProducts.length > 0) {
+          // Products found in the document but not in the list: add them so their model numbers can be entered.
+          setProductRows(prev => {
+            const listed = new Set(prev.map(row => row.name.trim().toLowerCase()));
+            const added = (data.missingProducts as string[])
+              .filter(name => name && !listed.has(String(name).trim().toLowerCase()))
+              .map(name => ({ name: String(name).trim(), quantity: '', modelNumber: '' }));
+            return [...prev, ...added];
+          });
+        }
         showToast(data.error || 'Failed to upload technical specification.', 'error');
         setTechSpecProgress(null);
         return;
@@ -3277,7 +3287,7 @@ export default function TenderDetailPage() {
                             <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
                               <label style={{ fontSize: '10px', color: 'var(--text-muted)', fontWeight: '700', textTransform: 'uppercase' }}>Products and Model Numbers</label>
                               <p style={{ fontSize: '11.5px', color: 'var(--text-secondary)', margin: 0 }}>
-                                Enter the model number of every product. The technical specification shows each product with its model number.
+                                Enter the model number of every product. If the document has products that are not in this list, they are added here after the upload and need a model number and quantity too.
                               </p>
                               <TenderProductsEditor
                                 idPrefix="spec-products"

@@ -31,6 +31,11 @@ public final class SpecificationSheetContent {
     }
 
     /** Display numbering is independent of source clause references retained in the input products. */
+    /** The product headings of the combined sheet, as they are printed. */
+    public static List<String> productHeadings(List<Product> products) {
+        return combined(products).rows().stream().filter(Row::heading).map(Row::wording).toList();
+    }
+
     static Product combined(List<Product> products) {
         List<Row> rows = new ArrayList<>();
         for (Product product : products) {

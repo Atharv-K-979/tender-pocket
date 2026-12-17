@@ -88,8 +88,10 @@ public class TenderProductController {
             if (i > 0) details.append("; ");
             details.append(TenderProductLines.summary(lines.get(i)));
         }
+        // The activity log keeps at most 255 characters of details.
+        String logDetails = details.length() > 255 ? details.substring(0, 252) + "..." : details.toString();
         activityLogRepository.save(new ActivityLog(username, role, "Updated Tender Products", id,
-                new SimpleDateFormat("yyyy-MM-dd HH:mm:ss").format(new Date()), details.toString()));
+                new SimpleDateFormat("yyyy-MM-dd HH:mm:ss").format(new Date()), logDetails));
 
         return ResponseEntity.ok(response(tender, lines, true));
     }

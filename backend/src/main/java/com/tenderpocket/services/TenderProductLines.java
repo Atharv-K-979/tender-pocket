@@ -85,19 +85,97 @@ public final class TenderProductLines {
     public static Line forSection(List<Line> lines, String sectionName) {
         if (lines.isEmpty()) return null;
         if (lines.size() == 1) return lines.get(0);
-        if (sectionName == null || sectionName.isBlank()) return null;
+        return match(lines, sectionName);
+    }
+
+    /**
+     * The product sections of a document that have no product with a model number in the list, named
+     * without the quantity notes the document adds ("Modular Operation Theatre ( 1 Unit )" is
+     * "Modular Operation Theatre") and each named once. A document with one section for a one-product
+     * list is that product; otherwise every section must point to listed products: exactly one, or for a
+     * section that names several products ("Solar Panel and Dental Chair"), each of them. A section made
+     * only of products already named elsewhere is not asked for again.
+     */
+    public static List<String> sectionsWithoutModel(List<Line> lines, List<String> sectionNames) {
+        if (lines.size() == 1 && sectionNames.size() <= 1) {
+            return lines.get(0).model().isEmpty() ? sectionNames.stream().map(TenderProductLines::cleanSectionName).toList() : List.of();
+        }
+        LinkedHashMap<String, String> missing = new LinkedHashMap<>();
+        Set<String> known = new HashSet<>();
+        for (Line line : lines) known.add(key(line.name()));
+        for (String section : sectionNames) known.add(key(cleanSectionName(section)));
+        for (String section : sectionNames) {
+            List<Line> products = productsInSection(lines, section);
+            if (!products.isEmpty() && products.stream().noneMatch(line -> line.model().isEmpty())) continue;
+            String name = cleanSectionName(section);
+            if (name.isEmpty()) continue;
+            missing.putIfAbsent(key(name), name);
+        }
+        // "A and B" is asked for only when A or B is not named on its own anywhere.
+        missing.entrySet().removeIf(entry -> {
+            List<String> parts = parts(entry.getValue());
+            return parts.size() > 1 && parts.stream().allMatch(part -> known.contains(key(part)) && !key(part).equals(entry.getKey()));
+        });
+        return List.copyOf(missing.values());
+    }
+
+    /**
+     * The listed products a section is about: the one product it points to, or for a section naming
+     * several products, every listed product named in it. Empty when it is not clear.
+     */
+    public static List<Line> productsInSection(List<Line> lines, String sectionName) {
+        Line single = match(lines, sectionName);
+        if (single != null) return List.of(single);
+        String sectionText = String.join(" ", words(cleanSectionName(sectionName == null ? "" : sectionName)));
+        if (sectionText.isEmpty()) return List.of();
+        List<Line> named = lines.stream().filter(line -> {
+            String name = String.join(" ", words(line.name()));
+            return !name.isEmpty() && contains(sectionText, name);
+        }).toList();
+        return named.size() > 1 ? named : List.of();
+    }
+
+    /** The section name without quantity notes such as "( 1 Unit )", "(7)" or "( 1 set )". */
+    public static String cleanSectionName(String sectionName) {
+        if (sectionName == null) return "";
+        return sectionName
+                .replaceAll("(?i)\\(\\s*\\d+(?:\\.\\d+)?\\s*(?:nos?\\.?|numbers?|units?|sets?|pieces?|pcs\\.?|each|qty)?\\s*\\)", " ")
+                .replaceAll("\\s+", " ").trim()
+                .replaceAll("[\\s,;:-]+$", "").trim();
+    }
+
+    private static List<String> parts(String name) {
+        List<String> out = new ArrayList<>();
+        for (String part : name.split("(?i)\\s+and\\s+|\\s*[,;&]\\s*|\\s+\\+\\s+")) {
+            if (!part.isBlank()) out.add(part.trim());
+        }
+        return out;
+    }
+
+    private static String key(String name) {
+        return String.join(" ", words(cleanSectionName(name)));
+    }
+
+    private static Line match(List<Line> lines, String rawSectionName) {
+        if (lines.isEmpty() || rawSectionName == null || rawSectionName.isBlank()) return null;
+        String sectionName = cleanSectionName(rawSectionName);
         List<String> section = words(sectionName);
         String sectionText = String.join(" ", section);
         if (sectionText.isEmpty()) return null;
 
         Line only = unique(lines, line -> String.join(" ", words(line.name())).equals(sectionText));
         if (only != null) return only;
-        only = unique(lines, line -> !line.model().isEmpty()
-                && normalized(sectionName).replace(" ", "").contains(normalized(line.model()).replace(" ", "")));
+        // The model number written in the section name, as whole words ("Item MAVS-150"), never a few letters inside a word.
+        only = unique(lines, line -> normalized(line.model()).replace(" ", "").length() >= 3
+                && contains(normalized(sectionName), normalized(line.model())));
         if (only != null) return only;
         only = unique(lines, line -> {
-            String name = String.join(" ", words(line.name()));
-            return !name.isEmpty() && (contains(sectionText, name) || contains(name, sectionText));
+            List<String> nameWords = words(line.name());
+            String name = String.join(" ", nameWords);
+            // A section inside a longer product name only counts when it is most of that name, so a
+            // product named after the whole tender ("X-ray Machine, Operation Theatre, ...") is not every section.
+            return !name.isEmpty() && (contains(sectionText, name)
+                    || (contains(name, sectionText) && section.size() * 2 >= nameWords.size()));
         });
         if (only != null) return only;
         only = unique(lines, line -> {
@@ -130,6 +208,15 @@ public final class TenderProductLines {
         if (line.quantity() != null) parts.add("Qty: " + line.quantity());
         if (!line.model().isEmpty()) parts.add("Model No.: " + line.model());
         return parts.isEmpty() ? "" : " (" + String.join(", ", parts) + ")";
+    }
+
+    /** For a section naming several products: " (Model No.: X for Solar Panel, Y for Dental Chair)". */
+    public static String headingSuffix(List<Line> products) {
+        if (products.isEmpty()) return "";
+        if (products.size() == 1) return headingSuffix(products.get(0));
+        List<String> parts = new ArrayList<>();
+        for (Line line : products) if (!line.model().isEmpty()) parts.add(line.model() + " for " + line.name());
+        return parts.isEmpty() ? "" : " (Model No.: " + String.join(", ", parts) + ")";
     }
 
     /** "Deep Freezer - Qty: 50 - Model No.: MDFU-19", one product per line in a document header. */

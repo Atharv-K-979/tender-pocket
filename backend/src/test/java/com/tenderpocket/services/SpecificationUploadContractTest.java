@@ -97,7 +97,7 @@ class SpecificationUploadContractTest {
         TenderRepository repository = mock(TenderRepository.class);
         when(repository.findById(id)).thenReturn(Optional.of(tender));
         var controller = new TenderController();
-        ReflectionTestUtils.setField(controller, "tenderProductService", productServiceFor());
+        ReflectionTestUtils.setField(controller, "tenderProductService", productServiceFor("Pump / Alpha|PA-01", "Pump Beta|PB-01"));
         var progress = new ComplianceProgressService();
         ReflectionTestUtils.setField(controller, "tenderRepository", repository);
         ReflectionTestUtils.setField(controller, "activityLogRepository", mock(ActivityLogRepository.class));
@@ -187,10 +187,20 @@ class SpecificationUploadContractTest {
         assertEquals(404, response.getStatusCode().value());
     }
 
-    /** The products are read through a repository with nothing saved, so each tender has its single default product. */
-    private static TenderProductService productServiceFor() {
+    /**
+     * Products as "name|model". With none, nothing is saved and each tender has its single default product;
+     * a document with several products needs them listed with their model numbers.
+     */
+    private static TenderProductService productServiceFor(String... namesWithModels) {
+        var repository = mock(com.tenderpocket.repositories.TenderProductRepository.class);
+        List<com.tenderpocket.models.TenderProduct> rows = new ArrayList<>();
+        for (int i = 0; i < namesWithModels.length; i++) {
+            String[] parts = namesWithModels[i].split("\\|", 2);
+            rows.add(new com.tenderpocket.models.TenderProduct("test", parts[0], 1, parts[1], i));
+        }
+        when(repository.findByTenderIdOrderByDisplayOrderAscIdAsc(anyString())).thenReturn(rows);
         var products = new TenderProductService();
-        ReflectionTestUtils.setField(products, "productRepository", mock(com.tenderpocket.repositories.TenderProductRepository.class));
+        ReflectionTestUtils.setField(products, "productRepository", repository);
         return products;
     }
 }

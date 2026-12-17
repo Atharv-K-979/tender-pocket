@@ -701,7 +701,7 @@ final class SpecificationSheetRenderer {
     /** A combined sheet's product heading with that product's quantity and model number, when the tender has several. */
     private static String headingText(List<TenderProductLines.Line> tenderLines, String heading) {
         if (tenderLines.size() < 2) return heading;
-        return heading + TenderProductLines.headingSuffix(TenderProductLines.forSection(tenderLines, heading));
+        return heading + TenderProductLines.headingSuffix(TenderProductLines.productsInSection(tenderLines, heading));
     }
 
     private static String escape(String text) {
