@@ -50,6 +50,9 @@ public class TenderController {
     private TenderRepository tenderRepository;
 
     @Autowired
+    private com.tenderpocket.services.TenderProductService tenderProductService;
+
+    @Autowired
     private com.tenderpocket.cache.TenderListSnapshot tenderListSnapshot;
 
     /** Location and sector filter lists, rebuilt after any tender change. */
@@ -2698,6 +2701,7 @@ public class TenderController {
 
         Tender tender = opt.get();
         tenderRepository.deleteById(id);
+        tenderProductService.deleteFor(id);
 
         // Audit Log
         ActivityLog log = new ActivityLog(
