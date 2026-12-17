@@ -46,6 +46,7 @@ public class ExcelSpecificationUploadTest {
         SecurityContextHolder.getContext().setAuthentication(auth);
 
         controller = new TenderController();
+        ReflectionTestUtils.setField(controller, "tenderProductService", productServiceFor());
         tenderRepository = mock(TenderRepository.class);
         activityLogRepository = mock(ActivityLogRepository.class);
         complianceProgressService = new ComplianceProgressService();
@@ -69,6 +70,7 @@ public class ExcelSpecificationUploadTest {
         tender.setTitle(title);
         tender.setRefNo("GEM/" + id);
         tender.setStatus("New");
+        tender.setOfferedModel("TEST-01");
         tender.setDownloadedDocs("[]");
         when(tenderRepository.findById(id)).thenReturn(Optional.of(tender));
         return tender;
@@ -196,6 +198,8 @@ public class ExcelSpecificationUploadTest {
     void multiWorksheetWorkbookCreatesMultipleProductsAndSchedules() throws Exception {
         String id = "test-multisheet-" + UUID.randomUUID();
         Tender tender = createMockTender(id, "ICU Monitoring Station");
+        ReflectionTestUtils.setField(controller, "tenderProductService",
+                productServiceFor("Patient Monitor|PM-01", "Defibrillator|DF-01"));
 
         Map<String, List<List<Object>>> sheets = new LinkedHashMap<>();
         sheets.put("Patient Monitor", List.of(
@@ -428,5 +432,19 @@ public class ExcelSpecificationUploadTest {
         assertNotNull(body);
         assertEquals(true, body.get("success"));
         assertTrue((int) body.get("clauseCount") >= 3);
+    }
+
+    /** Products as "name|model". With none, nothing is saved and each tender has its single default product. */
+    private static TenderProductService productServiceFor(String... namesWithModels) {
+        var repository = mock(com.tenderpocket.repositories.TenderProductRepository.class);
+        List<com.tenderpocket.models.TenderProduct> rows = new ArrayList<>();
+        for (int i = 0; i < namesWithModels.length; i++) {
+            String[] parts = namesWithModels[i].split("\\|", 2);
+            rows.add(new com.tenderpocket.models.TenderProduct("test", parts[0], 1, parts[1], i));
+        }
+        when(repository.findByTenderIdOrderByDisplayOrderAscIdAsc(anyString())).thenReturn(rows);
+        var products = new TenderProductService();
+        ReflectionTestUtils.setField(products, "productRepository", repository);
+        return products;
     }
 }

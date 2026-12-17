@@ -754,30 +754,32 @@ def build_doc_1(doc, p, d, a):
 
     add_signatory_block(doc, p, a, d['root_dir'], d.get('place', p['place']), d.get('date'), is_landscape=is_landscape)
 
-def build_doc_2(doc, p, d, a):
-    """Doc 2: OEM Declaration"""
-    is_landscape = (d.get('orientation', 'portrait').lower() == 'landscape')
-    add_heading(doc, "OEM DECLARATION", a, doc_date=d.get('date'))
-    p_sub = doc.add_paragraph()
-    p_sub.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    p_sub.paragraph_format.space_before = Pt(2)
-    p_sub.paragraph_format.space_after = Pt(6)
-    p_sub.paragraph_format.keep_with_next = True
-    r_sub = p_sub.add_run("TO WHOM SO EVER IT MAY CONCERN")
-    r_sub.bold = True
-    r_sub.font.underline = True
-    r_sub.font.size = Pt(11)
+def offered_product_rows(d):
+    """Every product offered in the tender as (name, model, quantity); older callers send a single product."""
+    rows = []
+    for product in d.get('products') or []:
+        if not isinstance(product, dict):
+            continue
+        name = str(product.get('name') or '').strip()
+        if not name:
+            continue
+        quantity = product.get('quantity')
+        quantity = '-' if quantity is None or str(quantity).strip() == '' else str(quantity).strip()
+        model = str(product.get('modelNumber') or '').strip() or '-'
+        rows.append((name, model, quantity))
+    if not rows:
+        rows.append((d.get('productDescription', 'Equipment / Goods'), d.get('offeredModel', '-'), str(d.get('qty', '1'))))
+    return rows
 
-    add_body_paragraph(doc, f"We {p['short_name']} who are established and reputable manufacturers or producers of Medical, Blood bank, hospital, & Cold Chain Equipment and Furniture having production facilities at {p['manufacturer_address']}.", a)
-    add_body_paragraph(doc, "We declare that we are original equipment Manufacturer (OEM) of quoted product.", a)
-
-    # Quoted items table
-    tbl = doc.add_table(rows=2, cols=5)
+def add_offered_products_table(doc, d, is_landscape):
+    """Quoted items table: one row per product with its model number, make and quantity."""
+    products = offered_product_rows(d)
+    tbl = doc.add_table(rows=1 + len(products), cols=5)
     tbl.alignment = WD_TABLE_ALIGNMENT.CENTER
     tbl.autofit = False
     set_repeat_header(tbl.rows[0])
-    set_row_cant_split(tbl.rows[0])
-    set_row_cant_split(tbl.rows[1])
+    for row in tbl.rows:
+        set_row_cant_split(row)
 
     font_name = BID_FONT
     headers = ["Sr no", "List of quoted items", "Model", "Mfg. Brand / Make", "Qty"]
@@ -797,20 +799,52 @@ def build_doc_2(doc, p, d, a):
                 r.font.size = Pt(10.5) if is_landscape else Pt(12)
                 r.font.color.rgb = RGBColor(0, 0, 0)
 
-    data_row = ["01", d.get('productDescription', 'Equipment / Goods'), d.get('offeredModel', '-'), d.get('offeredMake', 'MarkEn'), str(d.get('qty', '1'))]
-    for idx, c in enumerate(tbl.rows[1].cells):
-        c.text = data_row[idx]
-        c.width = widths[idx]
-        set_cell_margins(c, top=75, bottom=75, left=60, right=60)
-        set_cell_border(c, bottom={'color': '000000', 'sz': 6}, top={'color': '000000', 'sz': 4}, left={'color': '000000', 'sz': 4}, right={'color': '000000', 'sz': 4})
-        for p_elem in c.paragraphs:
-            p_elem.paragraph_format.line_spacing = 1.2
-            p_elem.alignment = WD_ALIGN_PARAGRAPH.CENTER if idx in (0, 4) else WD_ALIGN_PARAGRAPH.LEFT
-            for r in p_elem.runs:
-                r.font.name = font_name
-                r.font.size = Pt(10) if is_landscape else Pt(11.5)
-                if idx == 1:
-                    r.bold = True
+    for number, (name, model, quantity) in enumerate(products, start=1):
+        data_row = [f"{number:02d}", name, model, d.get('offeredMake', 'MarkEn'), quantity]
+        for idx, c in enumerate(tbl.rows[number].cells):
+            c.text = data_row[idx]
+            c.width = widths[idx]
+            set_cell_margins(c, top=75, bottom=75, left=60, right=60)
+            set_cell_border(c, bottom={'color': '000000', 'sz': 6}, top={'color': '000000', 'sz': 4}, left={'color': '000000', 'sz': 4}, right={'color': '000000', 'sz': 4})
+            for p_elem in c.paragraphs:
+                p_elem.paragraph_format.line_spacing = 1.2
+                p_elem.alignment = WD_ALIGN_PARAGRAPH.CENTER if idx in (0, 4) else WD_ALIGN_PARAGRAPH.LEFT
+                for r in p_elem.runs:
+                    r.font.name = font_name
+                    r.font.size = Pt(10) if is_landscape else Pt(11.5)
+                    if idx == 1:
+                        r.bold = True
+    return tbl
+
+def build_doc_offered_products(doc, p, d, a):
+    """Schedule of Offered Products: every product of the tender with its model number (follows the Bid Form)"""
+    is_landscape = (d.get('orientation', 'portrait').lower() == 'landscape')
+    add_heading(doc, "SCHEDULE OF OFFERED PRODUCTS", a, doc_date=d.get('date'))
+    add_address_block(doc, d.get('authorityName'), d.get('authorityDept'), d.get('authorityAddress'), a)
+    add_subject_ref(doc, "Schedule of Offered Products", p['ref_label'], d.get('bidNumber'), d.get('bidDate'), a)
+    add_body_paragraph(doc, p['salutation'], a, bold=True)
+    add_body_paragraph(doc, "With reference to the above mentioned bid, we hereby submit the list of products offered by us along with the offered model number and quantity of each product:", a)
+    add_offered_products_table(doc, d, is_landscape)
+    add_signatory_block(doc, p, a, d['root_dir'], d.get('place', p['place']), d.get('date'), is_landscape=is_landscape)
+
+def build_doc_2(doc, p, d, a):
+    """Doc 2: OEM Declaration"""
+    is_landscape = (d.get('orientation', 'portrait').lower() == 'landscape')
+    add_heading(doc, "OEM DECLARATION", a, doc_date=d.get('date'))
+    p_sub = doc.add_paragraph()
+    p_sub.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    p_sub.paragraph_format.space_before = Pt(2)
+    p_sub.paragraph_format.space_after = Pt(6)
+    p_sub.paragraph_format.keep_with_next = True
+    r_sub = p_sub.add_run("TO WHOM SO EVER IT MAY CONCERN")
+    r_sub.bold = True
+    r_sub.font.underline = True
+    r_sub.font.size = Pt(11)
+
+    add_body_paragraph(doc, f"We {p['short_name']} who are established and reputable manufacturers or producers of Medical, Blood bank, hospital, & Cold Chain Equipment and Furniture having production facilities at {p['manufacturer_address']}.", a)
+    add_body_paragraph(doc, "We declare that we are original equipment Manufacturer (OEM) of quoted product.", a)
+
+    add_offered_products_table(doc, d, is_landscape)
 
     add_signatory_block(doc, p, a, d['root_dir'], d.get('place', p['place']), d.get('date'), is_landscape=is_landscape)
 
@@ -1948,6 +1982,7 @@ def main():
             build_doc_2,
             build_doc_3,
             build_doc_4,
+            build_doc_offered_products,
             build_doc_5,
             build_doc_6,
             build_doc_7,
@@ -1968,6 +2003,7 @@ def main():
         # Theme B (Marken Healthtech): Exact 14 documents (16 pages) matching MHL reference
         builders = [
             build_doc_4,        # 1. Bid Form
+            build_doc_offered_products,  # Schedule of Offered Products (every product with its model number)
             build_doc_5,        # 2. Bid Security Declaration Form
             build_doc_1,        # 3. Bidder Information
             build_doc_14,       # 4. Declaration Certificate for Local Content (Page 1)

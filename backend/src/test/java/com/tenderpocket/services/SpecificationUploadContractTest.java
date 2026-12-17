@@ -34,11 +34,12 @@ class SpecificationUploadContractTest {
         String id = "compliance-no-products-" + UUID.randomUUID();
         Path directory = Path.of("public", "documents", id);
         var tender = new Tender();
-        tender.setId(id); tender.setTitle("Administrative tender"); tender.setStatus("New");
+        tender.setId(id); tender.setTitle("Administrative tender"); tender.setStatus("New"); tender.setOfferedModel("TEST-01");
         tender.setDownloadedDocs("[{\"filename\":\"existing.pdf\",\"local_path\":\"/existing.pdf\"}]");
         var repository = mock(TenderRepository.class);
         when(repository.findById(id)).thenReturn(Optional.of(tender));
         var controller = new TenderController();
+        ReflectionTestUtils.setField(controller, "tenderProductService", productServiceFor());
         var progress = new ComplianceProgressService();
         ReflectionTestUtils.setField(controller, "tenderRepository", repository);
         ReflectionTestUtils.setField(controller, "complianceProgressService", progress);
@@ -91,11 +92,12 @@ class SpecificationUploadContractTest {
         String id = "compliance-contract-test-" + UUID.randomUUID();
         Path output = Path.of("public", "documents", id);
         Tender tender = new Tender();
-        tender.setId(id); tender.setTitle("Specification"); tender.setStatus("New");
+        tender.setId(id); tender.setTitle("Specification"); tender.setStatus("New"); tender.setOfferedModel("TEST-01");
         tender.setDownloadedDocs("[{\"filename\":\"unrelated.pdf\",\"local_path\":\"/existing/unrelated.pdf\"}]");
         TenderRepository repository = mock(TenderRepository.class);
         when(repository.findById(id)).thenReturn(Optional.of(tender));
         var controller = new TenderController();
+        ReflectionTestUtils.setField(controller, "tenderProductService", productServiceFor("Pump / Alpha|PA-01", "Pump Beta|PB-01"));
         var progress = new ComplianceProgressService();
         ReflectionTestUtils.setField(controller, "tenderRepository", repository);
         ReflectionTestUtils.setField(controller, "activityLogRepository", mock(ActivityLogRepository.class));
@@ -177,10 +179,25 @@ class SpecificationUploadContractTest {
     @Test
     void adminBidPackPermissionStillRequiresARealTender() {
         var controller = new TenderController();
+        ReflectionTestUtils.setField(controller, "tenderProductService", productServiceFor());
         var repository = mock(TenderRepository.class);
         when(repository.findById("test-tender")).thenReturn(Optional.empty());
         ReflectionTestUtils.setField(controller, "tenderRepository", repository);
         var response = controller.generateBidDocs("Tender Executive", "test", "test-tender", Map.of());
         assertEquals(404, response.getStatusCode().value());
+    }
+
+    /** Products as "name|model". With none, nothing is saved and each tender has its single default product. */
+    private static TenderProductService productServiceFor(String... namesWithModels) {
+        var repository = mock(com.tenderpocket.repositories.TenderProductRepository.class);
+        List<com.tenderpocket.models.TenderProduct> rows = new ArrayList<>();
+        for (int i = 0; i < namesWithModels.length; i++) {
+            String[] parts = namesWithModels[i].split("\\|", 2);
+            rows.add(new com.tenderpocket.models.TenderProduct("test", parts[0], 1, parts[1], i));
+        }
+        when(repository.findByTenderIdOrderByDisplayOrderAscIdAsc(anyString())).thenReturn(rows);
+        var products = new TenderProductService();
+        ReflectionTestUtils.setField(products, "productRepository", repository);
+        return products;
     }
 }

@@ -38,6 +38,15 @@ import { canPerform, canonicalRole, canReviewAssignment, isAuthorizedForEmdRecei
 import WorkflowPipelineStepper from '@/app/components/WorkflowPipelineStepper';
 import TenderDiscussion from '@/app/components/TenderDiscussion';
 import TenderCancelPanel from '@/app/components/TenderCancelPanel';
+import TenderProductsEditor, {
+  TenderProductRow,
+  TenderProductsResponse,
+  emptyProductRow,
+  productRowsForSave,
+  productRowsFromResponse,
+  totalProductQuantity,
+  validateProductRows
+} from '@/app/components/TenderProductsEditor';
 import { areBidDocsGenerated, hasWorkingPathSaved, isBrochurePending, isBrochureUploaded } from '@/lib/tenderStatus';
 import { listDocumentVersions, type GeneratedDocKind } from '@/lib/documentVersions';
 import { classifyByRefNo, getClassificationDisplay, getClassificationLabel, getSourceBadgeLabel, getSourcePortalLabel } from '@/lib/tenderClassification';
@@ -121,6 +130,14 @@ export default function TenderDetailPage() {
   const [executivesList, setExecutivesList] = useState<string[]>([]);
   const [bidQty, setBidQty] = useState<number | ''>('');
   const [quotedQty, setQuotedQty] = useState<number | ''>('');
+  // Products of the tender: MIS enters names and quantities at assignment, the executive adds model numbers.
+  const [productRows, setProductRows] = useState<TenderProductRow[]>([]);
+  const [productsSaved, setProductsSaved] = useState(false);
+  const [productsLocked, setProductsLocked] = useState(false);
+  const [hasMultipleProducts, setHasMultipleProducts] = useState<boolean | null>(null);
+  const [assignProductRows, setAssignProductRows] = useState<TenderProductRow[]>([emptyProductRow(), emptyProductRow()]);
+  const [modelSuggestions, setModelSuggestions] = useState<string[]>([]);
+  const [savingProducts, setSavingProducts] = useState(false);
   const [detailsSummary, setDetailsSummary] = useState('');
   const [statusHistorySummary, setStatusHistorySummary] = useState('');
   const [tenderHistory, setTenderHistory] = useState<any[]>([]);
@@ -423,6 +440,15 @@ export default function TenderDetailPage() {
     document.documentElement.setAttribute('data-theme', nextTheme);
     localStorage.setItem('theme', nextTheme);
   };
+
+  // Products and catalogue model numbers load once per tender (not on the background refresh, so edits stay).
+  useEffect(() => {
+    if (!(currentUser && id)) return;
+    loadTenderProducts();
+    if (canPerform(currentUser?.role, 'uploadSpecs') || canPerform(currentUser?.role, 'generateBids')) {
+      loadModelSuggestions();
+    }
+  }, [currentUser?.username, id]);
 
   // Fetch data once user is loaded with auto-sync polling
   useEffect(() => {
@@ -1347,6 +1373,11 @@ export default function TenderDetailPage() {
     }
     const tenderId = selectedTender.id;
     techSpecUploadInFlight.current = true;
+    // Every product needs its model number before the specification sheets are generated.
+    if (!(await confirmProductModels())) {
+      techSpecUploadInFlight.current = false;
+      return;
+    }
     setUploadingTechSpec(true);
     setTechSpecProgress({
       status: 'UPLOADING',
@@ -1492,6 +1523,81 @@ export default function TenderDetailPage() {
     }
   };
 
+  const applyProductsResponse = (data: TenderProductsResponse) => {
+    const rows = productRowsFromResponse(data);
+    setProductRows(rows);
+    setProductsSaved(Boolean(data.saved));
+    setProductsLocked(Boolean(data.locked));
+    if (data.saved && rows.length > 1) {
+      setHasMultipleProducts(true);
+      setAssignProductRows(rows.map(row => ({ ...row })));
+    }
+  };
+
+  const loadTenderProducts = async () => {
+    if (!id) return;
+    try {
+      const res = await fetchWithAuth(`/api/tenders/${id}/products`);
+      if (!res.ok) return;
+      const data: TenderProductsResponse = await res.json();
+      if (data.success) applyProductsResponse(data);
+    } catch (e) {
+      console.error('Failed to load tender products:', e);
+    }
+  };
+
+  const loadModelSuggestions = async () => {
+    try {
+      const res = await fetchWithAuth('/api/products/models');
+      if (!res.ok) return;
+      const data = await res.json();
+      const models: string[] = Array.isArray(data?.models)
+        ? data.models.map((model: any) => String(model?.model_number || '').trim()).filter(Boolean)
+        : [];
+      setModelSuggestions(Array.from(new Set(models)).sort());
+    } catch (e) {
+      console.error('Failed to load catalogue model numbers:', e);
+    }
+  };
+
+  /** Saves the product list; returns false (after telling the user why) when it could not be saved. */
+  const saveTenderProducts = async (rows: TenderProductRow[]): Promise<boolean> => {
+    if (!id) return false;
+    try {
+      setSavingProducts(true);
+      const res = await fetchWithAuth(`/api/tenders/${id}/products`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ products: productRowsForSave(rows) })
+      });
+      const data: TenderProductsResponse & { bidQty?: number | null } = await res.json().catch(() => ({ success: false }));
+      if (!res.ok || !data.success) {
+        showToast(data.error || 'Could not save the products of this tender.', 'error');
+        return false;
+      }
+      applyProductsResponse(data);
+      if (data.bidQty !== undefined) {
+        setSelectedTender(prev => prev ? { ...prev, bid_qty: data.bidQty ?? prev.bid_qty } : prev);
+      }
+      return true;
+    } catch (e) {
+      showToast('Communication error while saving the products.', 'error');
+      return false;
+    } finally {
+      setSavingProducts(false);
+    }
+  };
+
+  /** Before a document is generated: every product needs its model number, saved on the tender. */
+  const confirmProductModels = async (): Promise<boolean> => {
+    const error = validateProductRows(productRows, { requireQuantities: productRows.length > 1, requireModels: true });
+    if (error) {
+      showToast(error, 'error');
+      return false;
+    }
+    return saveTenderProducts(productRows);
+  };
+
   const handleAssignAndParticipate = async () => {
     if (!id || !selectedTender || isParticipatingSubmitting) return;
 
@@ -1520,12 +1626,46 @@ export default function TenderDetailPage() {
       return;
     }
 
+    // 4. Products: MIS says whether the tender has more than one; if so, every product needs a name and quantity.
+    if (hasMultipleProducts === null) {
+      showToast('Please answer: does this tender have more than one product?', 'error');
+      return;
+    }
+    if (hasMultipleProducts) {
+      if (assignProductRows.length < 2) {
+        showToast('Add at least two products, or choose "No" if the tender has only one product.', 'error');
+        return;
+      }
+      const productError = validateProductRows(assignProductRows, { requireQuantities: true, requireModels: false });
+      if (productError) {
+        showToast(productError, 'error');
+        return;
+      }
+    }
+    // With several products the bid quantity is the total of their quantities.
+    const effectiveBidQty = hasMultipleProducts
+      ? totalProductQuantity(assignProductRows)
+      : (bidQty === '' || bidQty === null ? null : Number(bidQty));
+
     try {
       setIsParticipatingSubmitting(true);
+      if (hasMultipleProducts) {
+        // Keep model numbers already entered for a product of the same name.
+        const knownModels = new Map(productRows.map(row => [row.name.trim().toLowerCase(), row.modelNumber]));
+        const rows = assignProductRows.map(row => ({
+          ...row,
+          modelNumber: row.modelNumber || knownModels.get(row.name.trim().toLowerCase()) || ''
+        }));
+        if (!(await saveTenderProducts(rows))) return;
+      } else if (productsSaved && productRows.length > 1) {
+        // The tender was given several products before; it now has one, named as on the tender.
+        const singleName = selectedTender.product_name_as_per_tender || selectedTender.title || 'Product';
+        if (!(await saveTenderProducts([{ name: singleName, quantity: effectiveBidQty === null ? '' : String(effectiveBidQty), modelNumber: '' }]))) return;
+      }
       const updatedFields: any = {
         status: 'Participating',
         mis_executive: trimmedExec,
-        bid_qty: bidQty === '' || bidQty === null ? null : Number(bidQty),
+        bid_qty: effectiveBidQty,
         quoted_qty: quotedQty === '' || quotedQty === null ? null : Number(quotedQty),
         assigned_by: currentUser?.username || 'MIS Team',
         assigned_at: new Date().toISOString()
@@ -1595,7 +1735,10 @@ export default function TenderDetailPage() {
       authorityName: selectedTender.authority || '',
       authorityDept: '',
       authorityAddress: selectedTender.location || '',
-      productDescription: selectedTender.product_name_as_per_tender || selectedTender.title || '',
+      // With several products the scope names them all, e.g. "Deep Freezer, Ice-Lined Refrigerator and Voltage Stabilizer".
+      productDescription: productRows.length > 1
+        ? productRows.map(row => row.name.trim()).filter(Boolean).join(', ').replace(/, ([^,]*)$/, ' and $1')
+        : (selectedTender.product_name_as_per_tender || selectedTender.title || ''),
       requiredQuantity: selectedTender.bid_qty !== null && selectedTender.bid_qty !== undefined ? String(selectedTender.bid_qty) : '300',
       ...COMPANY_PRESETS.me
     });
@@ -1604,7 +1747,9 @@ export default function TenderDetailPage() {
 
   const handleGenerateBidDocs = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedTender) return;
+    if (!selectedTender || generatingBidDocs) return;
+    // Every product needs its model number before the bid documents are generated.
+    if (!(await confirmProductModels())) return;
 
     try {
       setGeneratingBidDocs(true);
@@ -2900,14 +3045,14 @@ export default function TenderDetailPage() {
                         htmlFor="bid-qty-input" 
                         style={{ fontSize: '11px', color: 'var(--text-muted)', fontWeight: '600', textTransform: 'uppercase' }}
                       >
-                        Bid Quantity
+                        Bid Quantity{hasMultipleProducts ? ' (total of the products)' : ''}
                       </label>
                       <input
                         id="bid-qty-input"
                         type="number"
                         placeholder="Bid Qty"
-                        value={bidQty}
-                        disabled={isParticipatingSubmitting}
+                        value={hasMultipleProducts ? (totalProductQuantity(assignProductRows) ?? '') : bidQty}
+                        disabled={isParticipatingSubmitting || hasMultipleProducts === true}
                         onChange={(e) => setBidQty(e.target.value === '' ? '' : Number(e.target.value))}
                         style={{
                           padding: '10px 12px',
@@ -2951,6 +3096,51 @@ export default function TenderDetailPage() {
                         }}
                       />
                     </div>
+                  </div>
+
+                  {/* Products: one product, or several with a name and quantity each */}
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', padding: '12px', borderRadius: '8px', border: '1px solid var(--border-color)', background: 'rgba(255,255,255,0.02)' }}>
+                    <span style={{ fontSize: '11px', color: 'var(--text-muted)', fontWeight: '600', textTransform: 'uppercase' }}>
+                      Does this tender have more than one product?
+                    </span>
+                    <div style={{ display: 'flex', gap: '18px', flexWrap: 'wrap' }}>
+                      <label style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '13px', color: 'var(--text-primary)', cursor: 'pointer' }}>
+                        <input
+                          type="radio"
+                          name="multiple-products"
+                          id="multiple-products-no"
+                          checked={hasMultipleProducts === false}
+                          disabled={isParticipatingSubmitting || savingProducts}
+                          onChange={() => setHasMultipleProducts(false)}
+                        />
+                        No, one product
+                      </label>
+                      <label style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '13px', color: 'var(--text-primary)', cursor: 'pointer' }}>
+                        <input
+                          type="radio"
+                          name="multiple-products"
+                          id="multiple-products-yes"
+                          checked={hasMultipleProducts === true}
+                          disabled={isParticipatingSubmitting || savingProducts}
+                          onChange={() => setHasMultipleProducts(true)}
+                        />
+                        Yes, more than one
+                      </label>
+                    </div>
+                    {hasMultipleProducts && (
+                      <>
+                        <p style={{ fontSize: '12px', color: 'var(--text-secondary)', margin: 0 }}>
+                          Enter each product of the tender and its quantity. The Tender Executive adds the model numbers before generating the documents.
+                        </p>
+                        <TenderProductsEditor
+                          idPrefix="assign-products"
+                          rows={assignProductRows}
+                          onChange={setAssignProductRows}
+                          showModel={false}
+                          disabled={isParticipatingSubmitting || savingProducts}
+                        />
+                      </>
+                    )}
                   </div>
 
                   {/* Action buttons */}
@@ -3136,6 +3326,21 @@ export default function TenderDetailPage() {
                             <p style={{ fontSize: '11.5px', color: 'var(--text-secondary)', margin: 0 }}>
                               Upload the tender document or specification file to process and generate the technical specification parameters.
                             </p>
+
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                              <label style={{ fontSize: '10px', color: 'var(--text-muted)', fontWeight: '700', textTransform: 'uppercase' }}>Products and Model Numbers</label>
+                              <p style={{ fontSize: '11.5px', color: 'var(--text-secondary)', margin: 0 }}>
+                                Enter the model number of every product. The technical specification shows each product with its model number.
+                              </p>
+                              <TenderProductsEditor
+                                idPrefix="spec-products"
+                                rows={productRows}
+                                onChange={setProductRows}
+                                showModel={true}
+                                modelSuggestions={modelSuggestions}
+                                disabled={uploadingTechSpec || savingProducts || productsLocked}
+                              />
+                            </div>
 
                             <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
                               <label style={{ fontSize: '10px', color: 'var(--text-muted)', fontWeight: '700', textTransform: 'uppercase' }}>Select Specification Document (PDF / DOCX / TXT / XLS / XLSX)</label>
@@ -5564,6 +5769,22 @@ export default function TenderDetailPage() {
                         />
                       </div>
                     </div>
+                  </div>
+
+                  {/* Products and model numbers shown in the bid documents */}
+                  <div>
+                    <h4 style={{ margin: '0 0 6px 0', fontSize: '12px', fontWeight: '700', textTransform: 'uppercase', color: 'var(--primary)' }}>Products and Model Numbers</h4>
+                    <p style={{ fontSize: '11.5px', color: 'var(--text-secondary)', margin: '0 0 10px 0' }}>
+                      Every product is listed in the bid documents with its model number and quantity. Check them before generating.
+                    </p>
+                    <TenderProductsEditor
+                      idPrefix="bid-products"
+                      rows={productRows}
+                      onChange={setProductRows}
+                      showModel={true}
+                      modelSuggestions={modelSuggestions}
+                      disabled={generatingBidDocs || savingProducts || productsLocked}
+                    />
                   </div>
 
                   {/* Bidder details */}
