@@ -82,6 +82,8 @@ public final class TenderStatusResolver {
     public static String resolve(String stored, String dueDate, String assignedAt, String scrapedAt, String publishDate, String misExecutive, String todayIST) {
         boolean hasPassedDueDate = hasPassedDueDate(dueDate, todayIST);
 
+        // Cancelled on purpose: no due-date or lapse rule turns it into anything else.
+        if (eq(stored, "Skipped")) return "Skipped";
         if (eq(stored, "Awarded") || eq(stored, "Won")) return "Won";
         if (eq(stored, "Not Awarded") || eq(stored, "Lost")) return "Lost";
         if (eq(stored, "Filed") || eq(stored, "Submitted")) return "Submitted";

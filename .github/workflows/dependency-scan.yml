@@ -1,0 +1,190 @@
+name: Dependency and Docker Scan
+
+# Pull requests: Trivy scans the libraries of the base branch and of the PR, and the check fails
+# only when the PR brings in a known high or critical flaw that the base branch does not have.
+# Flaws already on main do not fail a PR. This needs no repository setting.
+# main, weekly and manual runs: Trivy lists every known high or critical flaw in the Java and Node
+# libraries and unsafe settings in the Dockerfiles, on the run's summary page and in its log.
+# That report does not fail the run; it is the list of what to upgrade next.
+
+on:
+  pull_request:
+  push:
+    branches: [ main ]
+  schedule:
+    - cron: "30 4 * * 1" # Monday 10:00 IST
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dependency-scan-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  dependency-review:
+    name: Block new vulnerable libraries
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout the PR
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: head
+          persist-credentials: false
+
+      - name: Checkout the Base Branch
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: base
+          persist-credentials: false
+
+      - name: Set up Java
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+          cache-dependency-path: head/backend/pom.xml
+
+      # Trivy reads the Java libraries from this local copy instead of asking Maven Central
+      # for every file, which gets the runner rate-limited.
+      - name: Download Java Libraries
+        run: |
+          (cd base/backend && mvn -B -ntp -q dependency:go-offline)
+          (cd head/backend && mvn -B -ntp -q dependency:go-offline)
+
+      - name: Scan Both with Trivy
+        run: |
+          mkdir -p "$RUNNER_TEMP/trivy" "$RUNNER_TEMP/trivy-cache"
+          for side in base head; do
+            docker run --rm \
+              -v "$GITHUB_WORKSPACE/$side:/src:ro" \
+              -v "$RUNNER_TEMP/trivy:/out" \
+              -v "$RUNNER_TEMP/trivy-cache:/root/.cache/trivy" \
+              -v "$HOME/.m2:/root/.m2:ro" \
+              aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36 \
+              fs /src \
+              --quiet \
+              --scanners vuln \
+              --severity HIGH,CRITICAL \
+              --format json \
+              --output "/out/$side.json"
+          done
+
+      - name: Fail on New Flaws
+        env:
+          BASE_REPORT: ${{ runner.temp }}/trivy/base.json
+          HEAD_REPORT: ${{ runner.temp }}/trivy/head.json
+        run: |
+          python3 - <<'PY'
+          import json, os, sys
+
+          def flaws(path):
+              data = json.load(open(path, encoding="utf-8"))
+              found = {}
+              for result in data.get("Results") or []:
+                  for v in result.get("Vulnerabilities") or []:
+                      # Same library and same flaw counts as already known, even if the version moved.
+                      found.setdefault((v.get("PkgName"), v.get("VulnerabilityID")), (result.get("Target"), v))
+              return found
+
+          base = flaws(os.environ["BASE_REPORT"])
+          head = flaws(os.environ["HEAD_REPORT"])
+          new = {k: head[k] for k in head if k not in base}
+          fixed = [k for k in base if k not in head]
+
+          lines = ["## New high or critical library flaws in this PR", ""]
+          if new:
+              lines += ["| File | Library | Installed | Severity | Fixed in | ID |", "|---|---|---|---|---|---|"]
+              for (pkg, vid), (target, v) in sorted(new.items(), key=lambda i: (i[1][1].get("Severity") != "CRITICAL", i[0])):
+                  lines.append(f"| {target} | {pkg} | {v.get('InstalledVersion')} | {v.get('Severity')} | {v.get('FixedVersion') or 'no fix yet'} | {vid} |")
+              lines += ["", "Upgrade these libraries to the \"Fixed in\" version, or leave them out of this PR."]
+          else:
+              lines.append("None. This PR adds no known high or critical flaw.")
+          lines += ["", f"Already on the base branch: {len(base)}. Fixed by this PR: {len(fixed)}."]
+          report = "\n".join(lines) + "\n"
+          print(report)
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
+              summary.write(report)
+          sys.exit(1 if new else 0)
+          PY
+
+  trivy:
+    name: Scan libraries and Docker files (Trivy)
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Java
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+          cache-dependency-path: backend/pom.xml
+
+      # Trivy reads the Java libraries from this local copy instead of asking Maven Central
+      # for every file, which gets the runner rate-limited.
+      - name: Download Java Libraries
+        working-directory: backend
+        run: mvn -B -ntp -q dependency:go-offline
+
+      - name: Run Trivy
+        run: |
+          mkdir -p "$RUNNER_TEMP/trivy"
+          docker run --rm \
+            -v "$GITHUB_WORKSPACE:/src:ro" \
+            -v "$RUNNER_TEMP/trivy:/out" \
+            -v "$HOME/.m2:/root/.m2:ro" \
+            aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36 \
+            fs /src \
+            --quiet \
+            --scanners vuln,misconfig \
+            --severity HIGH,CRITICAL \
+            --format json \
+            --output /out/trivy.json
+
+      - name: Write the Report
+        env:
+          REPORT: ${{ runner.temp }}/trivy/trivy.json
+        run: |
+          python3 - <<'PY'
+          import json, os
+
+          data = json.load(open(os.environ["REPORT"], encoding="utf-8"))
+          lines = ["## Libraries and Docker files (Trivy, high and critical only)", ""]
+          total = 0
+          for result in data.get("Results") or []:
+              vulns = result.get("Vulnerabilities") or []
+              misconfigs = result.get("Misconfigurations") or []
+              if not vulns and not misconfigs:
+                  continue
+              critical = sum(1 for v in vulns if v.get("Severity") == "CRITICAL")
+              lines.append(f"### `{result['Target']}`: {len(vulns)} library flaws ({critical} critical), {len(misconfigs)} setting problems")
+              if vulns:
+                  lines += ["", "| Library | Installed | Severity | Fixed in | ID |", "|---|---|---|---|---|"]
+                  order = {"CRITICAL": 0, "HIGH": 1}
+                  for v in sorted(vulns, key=lambda v: (order.get(v.get("Severity"), 2), v.get("PkgName", ""))):
+                      lines.append(f"| {v.get('PkgName')} | {v.get('InstalledVersion')} | {v.get('Severity')} | {v.get('FixedVersion') or 'no fix yet'} | {v.get('VulnerabilityID')} |")
+              for m in misconfigs:
+                  lines.append(f"- {m.get('Severity')} {m.get('ID')}: {m.get('Title')}")
+              lines.append("")
+              total += len(vulns) + len(misconfigs)
+          if total == 0:
+              lines.append("No high or critical problems found.")
+          report = "\n".join(lines) + "\n"
+          print(report)
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
+              summary.write(report)
+          PY

@@ -23,8 +23,10 @@ import {
   Filter,
   Folder,
   Send,
-  Award
+  Award,
+  Ban
 } from 'lucide-react';
+import CancelRequestCard, { type CancelRequestItem } from './CancelRequestCard';
 import { canReviewAssignment, canonicalRole } from '@/lib/workflowAuthorization';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
@@ -119,6 +121,7 @@ const PENDING_STAGE_CONFIG: Record<string, { label: string; icon: React.ReactNod
   DOC_VERIFICATION:   { label: 'Folder Document Audit',    icon: <FileText size={14} /> },      // Step 5 Track B
   SUBMISSION_PENDING: { label: 'Portal Filing Audit',      icon: <Send size={14} /> },          // Step 6
   WIN_LOSS_PENDING:   { label: 'Outcome Evaluation',       icon: <Award size={14} /> },         // Step 7
+  CANCELLATION:       { label: 'Cancellation Requests',    icon: <Ban size={14} /> },           // Any step
 };
 
 const HISTORY_STAGE_CONFIG: Record<string, { label: string; icon: React.ReactNode }> = {
@@ -130,6 +133,7 @@ const HISTORY_STAGE_CONFIG: Record<string, { label: string; icon: React.ReactNod
   DOC_VERIFICATION:   { label: 'Folder Document Audit',    icon: <FileText size={14} /> },
   SUBMISSION_PENDING: { label: 'Portal Filing Audit',      icon: <Send size={14} /> },
   WIN_LOSS_PENDING:   { label: 'Outcome Evaluation',       icon: <Award size={14} /> },
+  CANCELLATION:       { label: 'Cancellation Requests',    icon: <Ban size={14} /> },
 };
 
 const STAGE_CONFIG = PENDING_STAGE_CONFIG;
@@ -172,6 +176,7 @@ function getRoleStageCards(role: string): { key: string; label: string }[] {
       { key: 'DOC_VERIFICATION', label: 'Folder Document Audit' },
       { key: 'SUBMISSION_PENDING', label: 'Portal Filing Audit' },
       { key: 'WIN_LOSS_PENDING', label: 'Outcome Evaluation' },
+      { key: 'CANCELLATION', label: 'Cancellation Requests' },
     ];
   }
   // Admin & fallback: full chronological pipeline
@@ -184,6 +189,7 @@ function getRoleStageCards(role: string): { key: string; label: string }[] {
     { key: 'DOC_VERIFICATION', label: 'Folder Document Audit' },
     { key: 'SUBMISSION_PENDING', label: 'Portal Filing Audit' },
     { key: 'WIN_LOSS_PENDING', label: 'Outcome Evaluation' },
+    { key: 'CANCELLATION', label: 'Cancellation Requests' },
   ];
 }
 
@@ -196,9 +202,9 @@ function getRolePillKeys(role: string, isHistory: boolean): string[] {
     return ['ALL', 'TPC_PRICING'];
   }
   if (canonical === 'MIS Team') {
-    return ['ALL', 'PAYMENT_APPROVAL', 'MIS_PRICING', 'DOC_VERIFICATION', 'SUBMISSION_PENDING', 'WIN_LOSS_PENDING'];
+    return ['ALL', 'PAYMENT_APPROVAL', 'MIS_PRICING', 'DOC_VERIFICATION', 'SUBMISSION_PENDING', 'WIN_LOSS_PENDING', 'CANCELLATION'];
   }
-  return ['ALL', 'SPEC_CLEARANCE', 'PAYMENT_APPROVAL', 'TPC_PRICING', 'MIS_PRICING', 'DOC_VERIFICATION', 'SUBMISSION_PENDING', 'WIN_LOSS_PENDING'];
+  return ['ALL', 'SPEC_CLEARANCE', 'PAYMENT_APPROVAL', 'TPC_PRICING', 'MIS_PRICING', 'DOC_VERIFICATION', 'SUBMISSION_PENDING', 'WIN_LOSS_PENDING', 'CANCELLATION'];
 }
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
@@ -288,6 +294,8 @@ function normalizeApproval(a: any): ApprovalSummary {
 
 export default function ApprovalsCenter({ currentUser, fetchWithAuth, onCountsChange, showToast }: Props) {
   const [approvals, setApprovals] = useState<ApprovalSummary[]>([]);
+  // Requests to cancel a tender (queue CANCELLATION): shown first, above the approval requests.
+  const [cancelItems, setCancelItems] = useState<CancelRequestItem[]>([]);
   const [counts, setCounts] = useState<ApprovalCounts>({});
   const [pendingStageCounts, setPendingStageCounts] = useState<ApprovalCounts>({});
   const [historyStageCounts, setHistoryStageCounts] = useState<ApprovalCounts>({});
@@ -307,6 +315,7 @@ export default function ApprovalsCenter({ currentUser, fetchWithAuth, onCountsCh
   const isMis = canonical === 'MIS Team';
   const isClearance = canonical === 'Clearance Team';
   const isTpc = canonical === 'TPC Pricing Team';
+  const seesCancellations = isAdmin || isMis;
 
   const [adminTab, setAdminTab] = useState<'PENDING' | 'HISTORY'>('PENDING');
   const [historyStatusFilter, setHistoryStatusFilter] = useState<'ALL' | 'APPROVED' | 'REJECTED' | 'CHANGES_REQUESTED'>('ALL');
@@ -396,6 +405,29 @@ export default function ApprovalsCenter({ currentUser, fetchWithAuth, onCountsCh
     }
   }, [adminTab, isAdmin, search, selectedTeam, selectedRole]);
 
+  // Cancel requests for the list: in "All" and in their own queue, only for MIS Team and Admin.
+  const loadCancellations = useCallback(async (
+    stage: string, searchTerm: string, tab: 'PENDING' | 'HISTORY', histFilter: string, team: string, requester: string
+  ): Promise<CancelRequestItem[]> => {
+    if (!seesCancellations || (stage !== 'ALL' && stage !== 'CANCELLATION')) return [];
+    // Cancel requests go to MIS Team / Admin, and have no "changes requested" outcome.
+    if (team !== 'ALL' && team !== 'misteam') return [];
+    let status = 'PENDING';
+    if (isAdmin && tab === 'HISTORY') {
+      if (histFilter === 'CHANGES_REQUESTED') return [];
+      status = histFilter === 'ALL' ? 'HISTORY' : histFilter;
+    }
+    const params = new URLSearchParams({ status });
+    if (searchTerm.trim()) params.set('search', searchTerm.trim());
+    try {
+      const data = await getJsonShared(`/api/tenders/cancel-requests?${params.toString()}`);
+      const list: CancelRequestItem[] = data?.success && Array.isArray(data.requests) ? data.requests : [];
+      return requester === 'ALL' ? list : list.filter(r => (r.requestedBy || '').toLowerCase() === requester.toLowerCase());
+    } catch {
+      return [];
+    }
+  }, [seesCancellations, isAdmin, getJsonShared]);
+
   const fetchApprovals = useCallback(async (
     stageToFetch?: string,
     searchTerm?: string,
@@ -437,8 +469,15 @@ export default function ApprovalsCenter({ currentUser, fetchWithAuth, onCountsCh
       params.set('limit', String(limit));
       params.set('page', '0');
       const seq = ++listSeqRef.current;
-      const data = await getJsonShared(`/api/approvals/pending?${params.toString()}`);
+      const onlyCancellations = currentStage === 'CANCELLATION';
+      const [data, cancellations] = await Promise.all([
+        onlyCancellations
+          ? Promise.resolve({ success: true, approvals: [], hasMore: false, total: 0 })
+          : getJsonShared(`/api/approvals/pending?${params.toString()}`),
+        loadCancellations(currentStage, currentSearch, tab, histFilter, currentTeam, currentRole)
+      ]);
       if (seq !== listSeqRef.current) return; // a newer list request was sent meanwhile
+      setCancelItems(cancellations);
       if (data.success) {
         const rawList = Array.isArray(data.approvals) ? data.approvals : [];
         setApprovals(rawList.map(normalizeApproval));
@@ -455,7 +494,7 @@ export default function ApprovalsCenter({ currentUser, fetchWithAuth, onCountsCh
       setLoading(false);
       setRefreshing(false);
     }
-  }, [activeStage, search, adminTab, historyStatusFilter, selectedTeam, selectedRole, isAdmin]);
+  }, [activeStage, search, adminTab, historyStatusFilter, selectedTeam, selectedRole, isAdmin, loadCancellations]);
 
   useEffect(() => {
     fetchCounts();
@@ -1279,7 +1318,7 @@ export default function ApprovalsCenter({ currentUser, fetchWithAuth, onCountsCh
         /* ─── PENDING APPROVALS VIEW ─── */
         <>
           {/* Pending Stage KPI Cards (Role-Filtered & Chronologically Ordered) */}
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: '10px', marginBottom: '20px' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(120px, 1fr))', gap: '10px', marginBottom: '20px' }}>
             {visibleCards.map(({ key, label }) => {
               const isSelected = activeStage === key || (key === 'TOTAL' && activeStage === 'ALL');
               const countVal = key === 'TOTAL'
@@ -1424,7 +1463,7 @@ export default function ApprovalsCenter({ currentUser, fetchWithAuth, onCountsCh
           <Loader2 size={32} className="spin" style={{ marginBottom: '12px' }} />
           <div>Loading approval requests...</div>
         </div>
-      ) : approvals.length === 0 ? (
+      ) : approvals.length === 0 && cancelItems.length === 0 ? (
         <div style={{
           textAlign: 'center', padding: '60px', color: 'var(--text-muted)',
           background: 'var(--bg-card, rgba(15, 23, 42, 0.45))', borderRadius: '12px', border: '1px solid var(--border-color)'
@@ -1475,6 +1514,18 @@ export default function ApprovalsCenter({ currentUser, fetchWithAuth, onCountsCh
         </div>
       ) : (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+          {cancelItems.map(item => (
+            <CancelRequestCard
+              key={`cancel-${item.id}`}
+              item={item}
+              fetchWithAuth={fetchWithAuth}
+              showToast={showToast}
+              onChanged={() => {
+                fetchCounts(adminTab);
+                fetchApprovals(activeStage, search, adminTab, historyStatusFilter, selectedTeam, selectedRole, false);
+              }}
+            />
+          ))}
           {approvals.map(approval => {
             const isOutcomeStage = approval.stage === 'WIN_LOSS_PENDING';
             const stageCfg = (adminTab === 'HISTORY' ? HISTORY_STAGE_CONFIG : PENDING_STAGE_CONFIG)[approval.stage]

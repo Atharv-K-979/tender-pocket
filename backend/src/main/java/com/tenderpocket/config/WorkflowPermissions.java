@@ -206,6 +206,8 @@ public final class WorkflowPermissions {
             String status = String.valueOf(getAnyVal(body, "status"));
             if (List.of("Won", "Lost", "Awarded", "Not Awarded", "Disqualified", "Missed Opportunity").contains(status) && !isMis) return false;
             if (List.of("Participating", "Not Participating").contains(status) && !isMis) return false;
+            // Skipped is set only through a cancel request (and taken away only by Admin's restore).
+            if ("Skipped".equalsIgnoreCase(status)) return false;
             if (List.of("Submitted", "Filed").contains(status) && !isMis && !isExec) return false;
         }
 

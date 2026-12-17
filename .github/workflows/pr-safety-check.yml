@@ -1,0 +1,109 @@
+name: PR Safety Check
+
+# Runs on every pull request. It only reads the list of changed files; it never runs PR code.
+# Fails when the PR adds:
+#   - a secret or data file (.env, keys, certificates, database files and dumps)
+#   - a file over 5 MB
+# Warns (does not fail) when the PR changes or deletes a sensitive file, so the reviewer checks it
+# closely: workflows, Dockerfiles, compose files, shell or deploy scripts, dependency lists,
+# Spring settings and the secret-scan ignore list.
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-safety-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  pr-safety:
+    name: Check files changed by the PR
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check Changed Files
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          AUTHOR: ${{ github.event.pull_request.user.login }}
+        run: |
+          set -euo pipefail
+          max_bytes=$((5 * 1024 * 1024))
+          problems=0
+          warnings=0
+
+          {
+            echo "## PR safety check"
+            echo "Opened by **$AUTHOR**."
+            echo
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          report() {
+            echo "::error file=$1::$2"
+            echo "- :x: \`$1\`: $2" >> "$GITHUB_STEP_SUMMARY"
+            problems=$((problems + 1))
+          }
+
+          warn() {
+            echo "::warning file=$1::$2"
+            echo "- :warning: \`$1\`: $2" >> "$GITHUB_STEP_SUMMARY"
+            warnings=$((warnings + 1))
+          }
+
+          is_sensitive() {
+            case "$1" in
+              .github/*|codeowners|*/codeowners|.gitleaksignore|.gitleaks.toml|.trivyignore) return 0 ;;
+              *dockerfile*|*docker-compose*|*.dockerignore) return 0 ;;
+              *.sh|*.ps1|*.bat|scripts/*|*/scripts/*|deploy/*|*/deploy/*|*nginx*) return 0 ;;
+              *package.json|*package-lock.json|*.npmrc|*pom.xml|.mvn/*|*/.mvn/*|*requirements*.txt) return 0 ;;
+              */application*.properties|*/application*.yml|*/application*.yaml) return 0 ;;
+            esac
+            return 1
+          }
+
+          # Added, copied, modified or type-changed files (renames count as delete + add).
+          while IFS= read -r -d '' file; do
+            lower=$(printf '%s' "$file" | tr '[:upper:]' '[:lower:]')
+            name=$(basename "$lower")
+
+            case "$name" in
+              .env.example|.env.sample|.env.template) ;;
+              .env|.env.*|*.pem|*.key|*.p12|*.pfx|*.jks|*.keystore|*.ppk|id_rsa*|id_dsa*|id_ecdsa*|id_ed25519*|\
+              *.tfstate|*.tfstate.*|credentials*.json|service-account*.json|*.db|*.sqlite|*.sqlite3|*.dump|*.sql.gz)
+                report "$file" "secret or database file: this must never be committed" ;;
+            esac
+
+            size=$(git cat-file -s "$HEAD_SHA:$file" 2>/dev/null || echo 0)
+            if [ "$size" -gt "$max_bytes" ]; then
+              report "$file" "file is larger than 5 MB ($((size / 1024)) KB); large files are not allowed"
+            fi
+
+            if is_sensitive "$lower"; then
+              warn "$file" "sensitive file changed: review this change closely before merging"
+            fi
+          done < <(git diff -z --no-renames --name-only --diff-filter=ACMT "$BASE_SHA...$HEAD_SHA")
+
+          # Deleted files: removing a workflow, script or setting is as sensitive as changing it.
+          while IFS= read -r -d '' file; do
+            lower=$(printf '%s' "$file" | tr '[:upper:]' '[:lower:]')
+            if is_sensitive "$lower"; then
+              warn "$file" "sensitive file deleted: review this change closely before merging"
+            fi
+          done < <(git diff -z --no-renames --name-only --diff-filter=D "$BASE_SHA...$HEAD_SHA")
+
+          echo >> "$GITHUB_STEP_SUMMARY"
+          if [ "$problems" -gt 0 ]; then
+            echo "$problems problem(s) and $warnings warning(s) found. Remove the files marked :x: from the PR." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          echo "No problems found ($warnings warning(s) for the reviewer)." | tee -a "$GITHUB_STEP_SUMMARY"

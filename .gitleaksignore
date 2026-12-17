@@ -1,0 +1,28 @@
+# Leaks already in the history of main before the secret scan was added (16 Dec 2026).
+# Only these exact old findings are skipped; any new leak still fails the scan.
+# The Tender247 key in */scripts/test-*.ts and the tokens in */scripts/trace-output-post.txt are real:
+# remove those files and change that key, then keep these lines because the history still has them.
+0be49ca0703efd30656d790b7285d39a75a67976:backend/src/test/java/com/tenderpocket/utils/UnderscoreHostHttpsTest.java:generic-api-key:26
+39736ea9a2a5cf1720376294fdb041c24b2c178f:DEPLOYMENT.md:generic-api-key:509
+4c913b65e5a5f6e9df0d2bac9945ea64800f1944:backend/scripts/test-list-api.ts:generic-api-key:4
+4c913b65e5a5f6e9df0d2bac9945ea64800f1944:backend/scripts/test-search-list.ts:generic-api-key:4
+4c913b65e5a5f6e9df0d2bac9945ea64800f1944:backend/scripts/test-token-header.ts:generic-api-key:4
+4c913b65e5a5f6e9df0d2bac9945ea64800f1944:backend/scripts/trace-list-page.ts:generic-api-key:4
+4c913b65e5a5f6e9df0d2bac9945ea64800f1944:backend/scripts/trace-output-post.txt:jwt:102
+4c913b65e5a5f6e9df0d2bac9945ea64800f1944:backend/scripts/trace-output-post.txt:jwt:113
+4c913b65e5a5f6e9df0d2bac9945ea64800f1944:backend/scripts/trace-output-post.txt:jwt:22
+4c913b65e5a5f6e9df0d2bac9945ea64800f1944:backend/src/main/resources/application.properties:generic-api-key:19
+4c913b65e5a5f6e9df0d2bac9945ea64800f1944:frontend/scripts/test-list-api.ts:generic-api-key:4
+4c913b65e5a5f6e9df0d2bac9945ea64800f1944:frontend/scripts/test-search-list.ts:generic-api-key:4
+4c913b65e5a5f6e9df0d2bac9945ea64800f1944:frontend/scripts/test-token-header.ts:generic-api-key:4
+4c913b65e5a5f6e9df0d2bac9945ea64800f1944:frontend/scripts/trace-list-page.ts:generic-api-key:4
+4c913b65e5a5f6e9df0d2bac9945ea64800f1944:frontend/scripts/trace-output-post.txt:jwt:102
+4c913b65e5a5f6e9df0d2bac9945ea64800f1944:frontend/scripts/trace-output-post.txt:jwt:113
+4c913b65e5a5f6e9df0d2bac9945ea64800f1944:frontend/scripts/trace-output-post.txt:jwt:22
+75c668a9d69834c3af38b6d6a1b9418228964981:frontend/src/app/components/StatusDashboard.tsx:generic-api-key:293
+75c668a9d69834c3af38b6d6a1b9418228964981:frontend/src/app/components/StatusDashboard.tsx:generic-api-key:317
+75e40d6c52685451a4a916b5f924a49f62b2873c:backend/src/test/java/com/tenderpocket/services/EmailFullListTest.java:generic-api-key:203
+8bce2af72de5781f43a20026fffd6c5a53cd5cee:frontend/src/app/components/StatusDashboard.tsx:generic-api-key:276
+8bce2af72de5781f43a20026fffd6c5a53cd5cee:frontend/src/app/components/StatusDashboard.tsx:generic-api-key:290
+dd2f8460d9c1558b72dbba5b0da4a8a5a45de0ac:README.md:generic-api-key:231
+dd2f8460d9c1558b72dbba5b0da4a8a5a45de0ac:README.md:generic-api-key:243

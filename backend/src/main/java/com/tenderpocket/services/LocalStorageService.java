@@ -70,4 +70,15 @@ public class LocalStorageService implements ObjectStorageService {
     public boolean isRemote() {
         return false;
     }
+
+    @Override
+    public byte[] read(String key) {
+        try {
+            Path path = resolvePath(key);
+            return Files.isRegularFile(path) ? Files.readAllBytes(path) : null;
+        } catch (Exception e) {
+            System.err.println("[LocalStorageService] Failed to read file for key: " + key + ": " + e.getMessage());
+            return null;
+        }
+    }
 }

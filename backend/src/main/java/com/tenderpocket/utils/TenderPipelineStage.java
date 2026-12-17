@@ -11,7 +11,7 @@ import java.util.regex.Pattern;
  * {@code resolveTenderStageDetails} in frontend/src/lib/tenderStatus.ts, limited to the fields the
  * page counts and filters by. Text comparisons are exact, as they are there.
  *
- * @param stageNumber 0 (not participating) or 1 to 7
+ * @param stageNumber 0 (not participating or skipped) or 1 to 7
  * @param needsAction the caller's role has to act on the tender at this step
  */
 public record TenderPipelineStage(int stageNumber, String stageKey, boolean needsAction,
@@ -68,6 +68,9 @@ public record TenderPipelineStage(int stageNumber, String stageKey, boolean need
         }
         if (is(status, "Not Participating")) {
             return new TenderPipelineStage(0, "NOT_PARTICIPATING", false, false, false, false, true);
+        }
+        if (is(status, "Skipped")) {
+            return new TenderPipelineStage(0, "SKIPPED", false, false, false, false, true);
         }
 
         boolean submittedToPortal = is(status, "Submitted") || is(status, "Filed")

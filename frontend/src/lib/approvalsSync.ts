@@ -56,7 +56,7 @@ export function reconcileApprovalRequests(): void {
       WHERE (current_stage = 'DUAL_TRACK' OR current_stage = 'TPC_PRICING')
         AND (tpc_purchase_price IS NULL OR tpc_purchase_price = 0)
         AND (mis_final_price IS NULL OR mis_final_price = 0)
-        AND (status IS NULL OR status NOT IN ('Won', 'Lost', 'Awarded', 'Not Awarded', 'Not Participating', 'Submitted', 'Filed'))
+        AND (status IS NULL OR status NOT IN ('Won', 'Lost', 'Awarded', 'Not Awarded', 'Not Participating', 'Skipped', 'Submitted', 'Filed'))
     `).all() as any[];
 
     for (const t of pendingTpc) {
@@ -75,7 +75,7 @@ export function reconcileApprovalRequests(): void {
       FROM tenders 
       WHERE current_stage = 'MIS_PRICING'
         AND (mis_final_price IS NULL OR mis_final_price = 0)
-        AND (status IS NULL OR status NOT IN ('Won', 'Lost', 'Awarded', 'Not Awarded', 'Not Participating', 'Submitted', 'Filed'))
+        AND (status IS NULL OR status NOT IN ('Won', 'Lost', 'Awarded', 'Not Awarded', 'Not Participating', 'Skipped', 'Submitted', 'Filed'))
     `).all() as any[];
 
     for (const t of pendingMis) {
@@ -111,14 +111,14 @@ export function reconcileApprovalRequests(): void {
       SET payment_status = 'Pending'
       WHERE current_stage IN ('PAYMENT_APPROVAL', 'EMD_PENDING', 'EMD_PAYMENT')
         AND (payment_status IS NULL OR payment_status = 'None' OR payment_status = '')
-        AND (status IS NULL OR status NOT IN ('Won', 'Lost', 'Awarded', 'Not Awarded', 'Not Participating', 'Submitted', 'Filed'))
+        AND (status IS NULL OR status NOT IN ('Won', 'Lost', 'Awarded', 'Not Awarded', 'Not Participating', 'Skipped', 'Submitted', 'Filed'))
     `).run();
 
     const pendingPayment = db.prepare(`
       SELECT id, mis_executive, assigned_mis_member, assigned_mis_member_emd, emd_amount_actual, emd_payment_mode, emd_payment_ref, emd_beneficiary_name 
       FROM tenders 
       WHERE (payment_status = 'Pending' OR current_stage IN ('PAYMENT_APPROVAL', 'EMD_PENDING', 'EMD_PAYMENT'))
-        AND (status IS NULL OR status NOT IN ('Won', 'Lost', 'Awarded', 'Not Awarded', 'Not Participating', 'Submitted', 'Filed'))
+        AND (status IS NULL OR status NOT IN ('Won', 'Lost', 'Awarded', 'Not Awarded', 'Not Participating', 'Skipped', 'Submitted', 'Filed'))
         AND (payment_status IS NULL OR payment_status NOT IN ('Approved', 'Exempt'))
     `).all() as any[];
 

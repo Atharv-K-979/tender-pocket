@@ -34,7 +34,7 @@ public final class PendingWorkResolver {
     private PendingWorkResolver() {}
 
     private static final Set<String> CLOSED_STATUSES = Set.of(
-            "not participating", "non_participating", "awarded", "won", "not awarded", "lost", "missed opportunity");
+            "not participating", "non_participating", "awarded", "won", "not awarded", "lost", "missed opportunity", "skipped");
     private static final Set<String> SUBMITTED_STATUSES = Set.of("submitted", "filed");
     private static final Set<String> CLOSED_STAGES = Set.of("WON", "LOST", "UNABLE_TO_SUBMIT");
     private static final Set<String> SUBMITTED_STAGES = Set.of("SUBMITTED", "WIN_LOSS_PENDING");

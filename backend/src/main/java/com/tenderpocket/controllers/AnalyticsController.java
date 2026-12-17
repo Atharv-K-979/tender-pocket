@@ -148,6 +148,8 @@ public class AnalyticsController {
         LocalDate threeDaysLater = today.plusDays(3);
 
         double valNew = 0, valPart = 0, valNotPart = 0, valLapsed = 0, valFiled = 0, valWon = 0, valLost = 0, valMissedDead = 0, valMissedOpp = 0;
+        int skippedCount = 0;
+        double valSkipped = 0;
 
         for (com.tenderpocket.cache.TenderListSnapshot.Item item : tenders) {
             Tender t = item.tender();
@@ -178,6 +180,7 @@ public class AnalyticsController {
             else if ("Lost".equals(status)) { notAwardedCount++; valLost += val; }
             else if ("Missed Deadline".equals(status)) { nonSubmissionLossCount++; valMissedDead += val; }
             else if ("Missed Opportunity".equals(status)) { nonParticipationLossCount++; valMissedOpp += val; }
+            else if ("Skipped".equals(status)) { skippedCount++; valSkipped += val; }
 
             // Deadline warning calculations
             if (t.getDueDate() != null) {
@@ -210,6 +213,7 @@ public class AnalyticsController {
         statusRows.add(Map.of("status", "Won", "count", awardedCount, "total_val", valWon));
         statusRows.add(Map.of("status", "Lost", "count", notAwardedCount, "total_val", valLost));
         statusRows.add(Map.of("status", "Missed Deadline", "count", nonSubmissionLossCount, "total_val", valMissedDead));
+        statusRows.add(Map.of("status", "Skipped", "count", skippedCount, "total_val", valSkipped));
         Map<String, Object> metrics = new HashMap<>();
         metrics.put("totalEmails", 12);
         metrics.put("totalTenders", totalTenders);
@@ -223,6 +227,7 @@ public class AnalyticsController {
         metrics.put("awardedCount", awardedCount);
         metrics.put("notAwardedCount", notAwardedCount);
         metrics.put("nonSubmissionLossCount", nonSubmissionLossCount);
+        metrics.put("skippedCount", skippedCount);
         metrics.put("nonParticipationLossCount", nonParticipationLossCount);
         metrics.put("specTotalCount", specTotalCount);
         metrics.put("specPendingCount", specPendingCount);
@@ -418,6 +423,7 @@ public class AnalyticsController {
     private String resolveTenderStatus(Tender t, String todayIST) {
         boolean hasPassedDueDate = t.getDueDate() != null && t.getDueDate().split(" ")[0].compareTo(todayIST) < 0;
 
+        if ("Skipped".equalsIgnoreCase(t.getStatus())) return "Skipped";
         if ("Awarded".equalsIgnoreCase(t.getStatus())) return "Won";
         if ("Not Awarded".equalsIgnoreCase(t.getStatus())) return "Lost";
         if ("Filed".equalsIgnoreCase(t.getStatus())) return "Submitted";

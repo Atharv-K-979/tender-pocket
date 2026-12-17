@@ -41,7 +41,7 @@ public class PendingClockService {
 
     static final List<String> CLOSED_STATUSES = List.of(
             "not participating", "non_participating", "awarded", "won", "not awarded", "lost",
-            "missed opportunity", "submitted", "filed");
+            "missed opportunity", "submitted", "filed", "skipped");
     static final List<String> CLOSED_STAGES = List.of("WON", "LOST", "UNABLE_TO_SUBMIT", "SUBMITTED", "WIN_LOSS_PENDING");
 
     private static final int ID_BATCH = 1000;

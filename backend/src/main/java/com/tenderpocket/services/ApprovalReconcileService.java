@@ -218,7 +218,7 @@ public class ApprovalReconcileService {
      * Mirrors those rules (status skip list, then the condition of each numbered step) exactly.
      */
     static boolean isStepNeeded(Tender t, TenderWorkflowStage step) {
-        if (t.getStatus() != null && List.of("Won", "Lost", "Awarded", "Not Awarded", "Not Participating").contains(t.getStatus())) {
+        if (t.getStatus() != null && List.of("Won", "Lost", "Awarded", "Not Awarded", "Not Participating", "Skipped").contains(t.getStatus())) {
             return false;
         }
         String stage = t.getCurrentStage() != null ? t.getCurrentStage().toUpperCase() : "";
@@ -285,6 +285,12 @@ public class ApprovalReconcileService {
                     }
 
                     if (tender == null) continue;
+
+                    // A skipped tender has no open approvals; restoring it opens the ones its step needs again.
+                    if ("Skipped".equalsIgnoreCase(tender.getStatus())) {
+                        approvalRepository.delete(latest);
+                        continue;
+                    }
 
                     boolean isStale = false;
                     TenderWorkflowStage stage = latest.getStage();
@@ -364,7 +370,7 @@ public class ApprovalReconcileService {
             List<Tender> activeTenders = onlyTenders == null ? tenderRepository.findAll()
                     : onlyTenders.isEmpty() ? List.of() : tenderRepository.findAllById(onlyTenders);
             for (Tender t : activeTenders) {
-                if (t.getStatus() != null && List.of("Won", "Lost", "Awarded", "Not Awarded", "Not Participating").contains(t.getStatus())) {
+                if (t.getStatus() != null && List.of("Won", "Lost", "Awarded", "Not Awarded", "Not Participating", "Skipped").contains(t.getStatus())) {
                     continue;
                 }
 
