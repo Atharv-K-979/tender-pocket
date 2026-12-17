@@ -145,6 +145,7 @@ final class SpecificationSheetRenderer {
             String make = data.getOrDefault("offeredMake", "");
             String model = data.getOrDefault("offeredModel", "");
             List<TenderProductLines.Line> tenderLines = TenderProductLines.from(data);
+            Map<String, List<TenderProductLines.Line>> headingProducts = headingProducts(tenderLines, product);
             boolean severalProducts = tenderLines.size() > 1;
             if (severalProducts) {
                 // A combined sheet lists every product below; a single product's sheet shows its own quantity and model.
@@ -219,7 +220,7 @@ final class SpecificationSheetRenderer {
             for (var row : product.rows()) {
                 if (combined && row.heading()) {
                     out.append("<tr class=\"heading\"><td colspan=\"5\">")
-                            .append(escape(headingText(tenderLines, row.wording()))).append("</td></tr>");
+                            .append(escape(headingText(tenderLines, headingProducts, row.wording()))).append("</td></tr>");
                     continue;
                 }
                 String reference = displayedReference(row, ++displayPosition);
@@ -364,6 +365,7 @@ final class SpecificationSheetRenderer {
                 String make = data.getOrDefault("offeredMake", "MarkEn");
                 String model = data.getOrDefault("offeredModel", "");
                 List<TenderProductLines.Line> tenderLines = TenderProductLines.from(data);
+                Map<String, List<TenderProductLines.Line>> headingProducts = headingProducts(tenderLines, product);
                 boolean severalProducts = tenderLines.size() > 1;
                 if (severalProducts) {
                     // A combined sheet lists every product below; a single product's sheet shows its own quantity and model.
@@ -432,7 +434,7 @@ final class SpecificationSheetRenderer {
                     }
                     if (combined && row.heading()) {
                         var heading = output.getCell(0);
-                        cell(heading, headingText(tenderLines, row.wording()), 100, true);
+                        cell(heading, headingText(tenderLines, headingProducts, row.wording()), 100, true);
                         keepNext(heading.getParagraphs().get(0));
                         heading.getCTTc().getTcPr().addNewGridSpan().setVal(BigInteger.valueOf(5));
                         for (int i = 4; i >= 1; i--) output.removeCell(i);
@@ -538,6 +540,7 @@ final class SpecificationSheetRenderer {
                 String make = data.getOrDefault("offeredMake", "");
                 String model = data.getOrDefault("offeredModel", "");
                 List<TenderProductLines.Line> tenderLines = TenderProductLines.from(data);
+                Map<String, List<TenderProductLines.Line>> headingProducts = headingProducts(tenderLines, product);
                 if (tenderLines.size() > 1) {
                     // A combined sheet shows each model in its product heading; a single product's sheet shows its own.
                     TenderProductLines.Line line = combined ? null : TenderProductLines.forSection(tenderLines, product.name());
@@ -575,7 +578,7 @@ final class SpecificationSheetRenderer {
                 for (var source : product.rows()) {
                     Row row = sheet.createRow(sheet.getLastRowNum() + 1);
                     if (combined && source.heading()) {
-                        mergedRow(sheet, row.getRowNum(), headingText(tenderLines, source.wording()), headingStyle);
+                        mergedRow(sheet, row.getRowNum(), headingText(tenderLines, headingProducts, source.wording()), headingStyle);
                         continue;
                     }
                     org.apache.poi.ss.usermodel.Cell reference = row.createCell(0);
@@ -699,9 +702,18 @@ final class SpecificationSheetRenderer {
         return escape(text);
     }
     /** A combined sheet's product heading with that product's quantity and model number, when the tender has several. */
-    private static String headingText(List<TenderProductLines.Line> tenderLines, String heading) {
+    private static String headingText(List<TenderProductLines.Line> tenderLines,
+                                      Map<String, List<TenderProductLines.Line>> headingProducts, String heading) {
         if (tenderLines.size() < 2) return heading;
-        return heading + TenderProductLines.headingSuffix(TenderProductLines.productsInSection(tenderLines, heading));
+        return heading + TenderProductLines.headingSuffix(headingProducts.getOrDefault(heading, List.of()));
+    }
+
+    /** The listed products each product heading of a combined sheet is about, decided for the whole sheet. */
+    private static Map<String, List<TenderProductLines.Line>> headingProducts(
+            List<TenderProductLines.Line> tenderLines, SpecificationSheetContent.Product product) {
+        if (tenderLines.size() < 2) return Map.of();
+        return TenderProductLines.assign(tenderLines, product.rows().stream()
+                .filter(SpecificationSheetContent.Row::heading).map(SpecificationSheetContent.Row::wording).toList());
     }
 
     private static String escape(String text) {

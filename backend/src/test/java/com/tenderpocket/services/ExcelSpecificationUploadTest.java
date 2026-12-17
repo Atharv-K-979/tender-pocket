@@ -434,10 +434,7 @@ public class ExcelSpecificationUploadTest {
         assertTrue((int) body.get("clauseCount") >= 3);
     }
 
-    /**
-     * Products as "name|model". With none, nothing is saved and each tender has its single default product;
-     * a document with several products needs them listed with their model numbers.
-     */
+    /** Products as "name|model". With none, nothing is saved and each tender has its single default product. */
     private static TenderProductService productServiceFor(String... namesWithModels) {
         var repository = mock(com.tenderpocket.repositories.TenderProductRepository.class);
         List<com.tenderpocket.models.TenderProduct> rows = new ArrayList<>();

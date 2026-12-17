@@ -3097,19 +3097,11 @@ public class TenderController {
             }
 
             // 3. Parse product compliance clauses from specification.pdf (with OCR fallback & tender context)
-            // The same document uploaded again after adding missing model numbers is not read a second time.
-            String readKey = com.tenderpocket.services.SpecificationReadCache.key(id, uploadedBytes);
-            List<String[]> extractedClauses = com.tenderpocket.services.SpecificationReadCache.get(readKey);
-            if (extractedClauses != null) {
-                complianceProgressService.update(id, "REUSED",
-                        "Using the specification already read from this document.", 75, 0, 0, extractedClauses.size());
-            } else {
-                extractedClauses = documentGeneratorService.parseSpecificationClauses(
-                        uploadedBytes, originalFilename, data,
-                        (stage, message, percent, completed, total, clauses) ->
-                                complianceProgressService.update(id, stage, message, percent,
-                                        completed, total, clauses), conversionMetrics);
-            }
+            List<String[]> extractedClauses = documentGeneratorService.parseSpecificationClauses(
+                    uploadedBytes, originalFilename, data,
+                    (stage, message, percent, completed, total, clauses) ->
+                            complianceProgressService.update(id, stage, message, percent,
+                                    completed, total, clauses), conversionMetrics);
 
             // Column 4 (Offered Specification) should always be blank
             if (extractedClauses != null) {
@@ -3163,26 +3155,6 @@ public class TenderController {
                     com.tenderpocket.services.SpecificationSheetContent.fromSourceRequirements(extractedClauses).stream()
                             .filter(product -> product.clauseCount() > 0).toList();
             if (sheets.isEmpty()) throw new IllegalStateException("No product specifications found");
-
-            // Every product found in the document needs a model number before the sheets are generated.
-            List<String> sectionNames = com.tenderpocket.services.SpecificationSheetContent.productHeadings(sheets);
-            List<String> withoutModelInDocument =
-                    com.tenderpocket.services.TenderProductLines.sectionsWithoutModel(productLines, sectionNames);
-            if (!withoutModelInDocument.isEmpty()) {
-                com.tenderpocket.services.SpecificationReadCache.put(readKey, extractedClauses);
-                String message = "The document has products that are not in your product list: "
-                        + String.join(", ", withoutModelInDocument)
-                        + ". Add their model number and quantity, then upload the same document again.";
-                complianceProgressService.fail(id, message);
-                Map<String, Object> blocked = new LinkedHashMap<>();
-                blocked.put("success", false);
-                blocked.put("generated", false);
-                blocked.put("code", "PRODUCTS_WITHOUT_MODEL");
-                blocked.put("error", message);
-                blocked.put("missingProducts", withoutModelInDocument);
-                return ResponseEntity.status(HttpStatus.CONFLICT).body(blocked);
-            }
-            com.tenderpocket.services.SpecificationReadCache.remove(readKey);
             List<Map<String, Object>> products = new ArrayList<>();
             int totalClauses = sheets.stream().mapToInt(
                     com.tenderpocket.services.SpecificationSheetContent.Product::clauseCount).sum();
@@ -3235,10 +3207,12 @@ public class TenderController {
             tenderRepository.save(tender);
 
             // Audit Log
+            // The activity log keeps at most 255 characters of details (a long file name would not fit).
+            String uploadDetails = "Uploaded " + originalFilename + " and generated Technical Specification Sheet PDF, DOCX & XLSX outputs with " + extractedClauses.size() + " extracted clauses.";
             ActivityLog log = new ActivityLog(
                     username, userRole, "Uploaded Technical Specification & Generated Documents", id,
                     new SimpleDateFormat("yyyy-MM-dd HH:mm:ss").format(new Date()),
-                    "Uploaded " + originalFilename + " and generated Technical Specification Sheet PDF, DOCX & XLSX outputs with " + extractedClauses.size() + " extracted clauses."
+                    uploadDetails.length() > 255 ? uploadDetails.substring(0, 252) + "..." : uploadDetails
             );
             activityLogRepository.save(log);
 
