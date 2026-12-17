@@ -144,6 +144,14 @@ final class SpecificationSheetRenderer {
             String qty = data.getOrDefault("qty", data.getOrDefault("bidQty", ""));
             String make = data.getOrDefault("offeredMake", "");
             String model = data.getOrDefault("offeredModel", "");
+            List<TenderProductLines.Line> tenderLines = TenderProductLines.from(data);
+            boolean severalProducts = tenderLines.size() > 1;
+            if (severalProducts) {
+                // A combined sheet lists every product below; a single product's sheet shows its own quantity and model.
+                TenderProductLines.Line line = combined ? null : TenderProductLines.forSection(tenderLines, product.name());
+                qty = line == null ? "" : line.quantityText();
+                model = line == null ? "" : line.model();
+            }
 
             boolean hasMeta = !subject.isBlank() || !bidNumber.isBlank() || !productDisplayName.isBlank()
                     || !qty.isBlank() || !make.isBlank() || !model.isBlank();
@@ -159,7 +167,14 @@ final class SpecificationSheetRenderer {
                     out.append("<tr><td class=\"meta-label\">Reference Bid Number</td><td class=\"meta-sep\">:</td><td class=\"meta-val\"><strong>")
                             .append(refDisplay).append("</strong></td></tr>");
                 }
-                if (!productDisplayName.isBlank()) {
+                if (severalProducts && combined) {
+                    out.append("<tr><td style=\"padding-top:4pt\" class=\"meta-label\">Products</td><td style=\"padding-top:4pt\" class=\"meta-sep\">:</td><td style=\"padding-top:4pt\" class=\"meta-val\"><strong>");
+                    for (int i = 0; i < tenderLines.size(); i++) {
+                        if (i > 0) out.append("<br/>");
+                        out.append(i + 1).append(". ").append(escape(TenderProductLines.summary(tenderLines.get(i))));
+                    }
+                    out.append("</strong></td></tr>");
+                } else if (!productDisplayName.isBlank()) {
                     out.append("<tr><td style=\"padding-top:4pt\" class=\"meta-label\">Product</td><td style=\"padding-top:4pt\" class=\"meta-sep\">:</td><td style=\"padding-top:4pt\" class=\"meta-val\"><strong>")
                             .append(escape(productDisplayName)).append("</strong></td></tr>");
                 }
@@ -204,7 +219,7 @@ final class SpecificationSheetRenderer {
             for (var row : product.rows()) {
                 if (combined && row.heading()) {
                     out.append("<tr class=\"heading\"><td colspan=\"5\">")
-                            .append(escape(row.wording())).append("</td></tr>");
+                            .append(escape(headingText(tenderLines, row.wording()))).append("</td></tr>");
                     continue;
                 }
                 String reference = displayedReference(row, ++displayPosition);
@@ -348,6 +363,14 @@ final class SpecificationSheetRenderer {
                 String qty = data.getOrDefault("qty", data.getOrDefault("bidQty", ""));
                 String make = data.getOrDefault("offeredMake", "MarkEn");
                 String model = data.getOrDefault("offeredModel", "");
+                List<TenderProductLines.Line> tenderLines = TenderProductLines.from(data);
+                boolean severalProducts = tenderLines.size() > 1;
+                if (severalProducts) {
+                    // A combined sheet lists every product below; a single product's sheet shows its own quantity and model.
+                    TenderProductLines.Line line = combined ? null : TenderProductLines.forSection(tenderLines, product.name());
+                    qty = line == null ? "" : line.quantityText();
+                    model = line == null ? "" : line.model();
+                }
 
                 boolean hasMeta = !subject.isBlank() || !bidNumber.isBlank() || !productDisplayName.isBlank()
                         || !qty.isBlank() || !make.isBlank() || !model.isBlank();
@@ -360,7 +383,12 @@ final class SpecificationSheetRenderer {
                         String refDisplay = bidNumber + (bidDate.isBlank() ? "" : ", Dated: " + bidDate);
                         paragraph(metaP, "Reference Bid Number: " + refDisplay, true, 10).addBreak();
                     }
-                    if (!productDisplayName.isBlank()) paragraph(metaP, "Product: " + productDisplayName, true, 10).addBreak();
+                    if (severalProducts && combined) {
+                        paragraph(metaP, "Products:", true, 10).addBreak();
+                        for (int i = 0; i < tenderLines.size(); i++) {
+                            paragraph(metaP, (i + 1) + ". " + TenderProductLines.summary(tenderLines.get(i)), true, 10).addBreak();
+                        }
+                    } else if (!productDisplayName.isBlank()) paragraph(metaP, "Product: " + productDisplayName, true, 10).addBreak();
                     if (!qty.isBlank()) paragraph(metaP, "Qty: " + qty, true, 10).addBreak();
                     if (!make.isBlank() && !"-".equals(make.trim())) paragraph(metaP, "Make: " + make, true, 10).addBreak();
                     if (!model.isBlank() && !"-".equals(model.trim())) paragraph(metaP, "Model no: " + model, true, 10);
@@ -404,7 +432,7 @@ final class SpecificationSheetRenderer {
                     }
                     if (combined && row.heading()) {
                         var heading = output.getCell(0);
-                        cell(heading, row.wording(), 100, true);
+                        cell(heading, headingText(tenderLines, row.wording()), 100, true);
                         keepNext(heading.getParagraphs().get(0));
                         heading.getCTTc().getTcPr().addNewGridSpan().setVal(BigInteger.valueOf(5));
                         for (int i = 4; i >= 1; i--) output.removeCell(i);
@@ -509,6 +537,12 @@ final class SpecificationSheetRenderer {
                 mergedRow(sheet, 1, TITLE, titleStyle);
                 String make = data.getOrDefault("offeredMake", "");
                 String model = data.getOrDefault("offeredModel", "");
+                List<TenderProductLines.Line> tenderLines = TenderProductLines.from(data);
+                if (tenderLines.size() > 1) {
+                    // A combined sheet shows each model in its product heading; a single product's sheet shows its own.
+                    TenderProductLines.Line line = combined ? null : TenderProductLines.forSection(tenderLines, product.name());
+                    model = line == null ? "" : line.model();
+                }
                 if (!combined) {
                     mergedRow(sheet, 2, "Schedule No. " + product.schedule(), titleStyle);
                     mergedRow(sheet, 3, product.name(), titleStyle);
@@ -541,7 +575,7 @@ final class SpecificationSheetRenderer {
                 for (var source : product.rows()) {
                     Row row = sheet.createRow(sheet.getLastRowNum() + 1);
                     if (combined && source.heading()) {
-                        mergedRow(sheet, row.getRowNum(), source.wording(), headingStyle);
+                        mergedRow(sheet, row.getRowNum(), headingText(tenderLines, source.wording()), headingStyle);
                         continue;
                     }
                     org.apache.poi.ss.usermodel.Cell reference = row.createCell(0);
@@ -664,6 +698,12 @@ final class SpecificationSheetRenderer {
         }
         return escape(text);
     }
+    /** A combined sheet's product heading with that product's quantity and model number, when the tender has several. */
+    private static String headingText(List<TenderProductLines.Line> tenderLines, String heading) {
+        if (tenderLines.size() < 2) return heading;
+        return heading + TenderProductLines.headingSuffix(TenderProductLines.forSection(tenderLines, heading));
+    }
+
     private static String escape(String text) {
         return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
                 .replace("\"", "&quot;").replace("'", "&#39;");

@@ -3003,6 +3003,16 @@ public class TenderController {
             }
         }
 
+        // Every product of the tender needs its model number before the sheets are generated.
+        List<com.tenderpocket.services.TenderProductLines.Line> productLines =
+                tenderProductService.linesOrDefault(tender, offeredModel);
+        List<String> withoutModel = com.tenderpocket.services.TenderProductService.withoutModelNumber(productLines);
+        if (!withoutModel.isEmpty()) {
+            return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(Map.of("success", false,
+                    "error", "Enter the model number for each product before generating the technical specification. Missing for: "
+                            + String.join(", ", withoutModel) + "."));
+        }
+
         complianceProgressService.start(id, originalFilename);
         ComplianceConversionMetrics conversionMetrics = complianceProgressService.metricsFor(id);
 
@@ -3076,6 +3086,15 @@ public class TenderController {
             if (tender.getBidQty() != null && tender.getBidQty() > 0) {
                 data.put("qty", String.format(Locale.ROOT, "%02d", tender.getBidQty()));
             }
+            // Each product with its own quantity and model number; with one product it is the sheet's model.
+            data.put(com.tenderpocket.services.TenderProductLines.DATA_KEY,
+                    com.tenderpocket.services.TenderProductLines.toJson(productLines));
+            if (productLines.size() == 1) {
+                data.put("offeredModel", productLines.get(0).model());
+                if (productLines.get(0).quantity() != null && productLines.get(0).quantity() > 0) {
+                    data.put("qty", String.format(Locale.ROOT, "%02d", productLines.get(0).quantity()));
+                }
+            }
 
             // 3. Parse product compliance clauses from specification.pdf (with OCR fallback & tender context)
             List<String[]> extractedClauses = documentGeneratorService.parseSpecificationClauses(
@@ -3124,8 +3143,8 @@ public class TenderController {
                 return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(failure);
             }
 
-            if (offeredModel != null && !offeredModel.trim().isEmpty()) {
-                data.put("offeredModel", offeredModel.trim());
+            if (productLines.size() == 1) {
+                data.put("offeredModel", productLines.get(0).model());
             }
 
             String createdDate = LocalDate.now().toString();

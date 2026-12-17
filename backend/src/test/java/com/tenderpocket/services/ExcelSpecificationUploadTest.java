@@ -46,6 +46,7 @@ public class ExcelSpecificationUploadTest {
         SecurityContextHolder.getContext().setAuthentication(auth);
 
         controller = new TenderController();
+        ReflectionTestUtils.setField(controller, "tenderProductService", productServiceFor());
         tenderRepository = mock(TenderRepository.class);
         activityLogRepository = mock(ActivityLogRepository.class);
         complianceProgressService = new ComplianceProgressService();
@@ -69,6 +70,7 @@ public class ExcelSpecificationUploadTest {
         tender.setTitle(title);
         tender.setRefNo("GEM/" + id);
         tender.setStatus("New");
+        tender.setOfferedModel("TEST-01");
         tender.setDownloadedDocs("[]");
         when(tenderRepository.findById(id)).thenReturn(Optional.of(tender));
         return tender;
@@ -428,5 +430,12 @@ public class ExcelSpecificationUploadTest {
         assertNotNull(body);
         assertEquals(true, body.get("success"));
         assertTrue((int) body.get("clauseCount") >= 3);
+    }
+
+    /** The products are read through a repository with nothing saved, so each tender has its single default product. */
+    private static TenderProductService productServiceFor() {
+        var products = new TenderProductService();
+        ReflectionTestUtils.setField(products, "productRepository", mock(com.tenderpocket.repositories.TenderProductRepository.class));
+        return products;
     }
 }

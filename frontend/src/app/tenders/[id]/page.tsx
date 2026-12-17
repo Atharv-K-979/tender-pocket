@@ -1368,6 +1368,11 @@ export default function TenderDetailPage() {
     }
     const tenderId = selectedTender.id;
     techSpecUploadInFlight.current = true;
+    // Every product needs its model number before the specification sheets are generated.
+    if (!(await confirmProductModels())) {
+      techSpecUploadInFlight.current = false;
+      return;
+    }
     setUploadingTechSpec(true);
     setTechSpecProgress({
       status: 'UPLOADING',
@@ -3263,6 +3268,21 @@ export default function TenderDetailPage() {
                             <p style={{ fontSize: '11.5px', color: 'var(--text-secondary)', margin: 0 }}>
                               Upload the tender document or specification file to process and generate the technical specification parameters.
                             </p>
+
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                              <label style={{ fontSize: '10px', color: 'var(--text-muted)', fontWeight: '700', textTransform: 'uppercase' }}>Products and Model Numbers</label>
+                              <p style={{ fontSize: '11.5px', color: 'var(--text-secondary)', margin: 0 }}>
+                                Enter the model number of every product. The technical specification shows each product with its model number.
+                              </p>
+                              <TenderProductsEditor
+                                idPrefix="spec-products"
+                                rows={productRows}
+                                onChange={setProductRows}
+                                showModel={true}
+                                modelSuggestions={modelSuggestions}
+                                disabled={uploadingTechSpec || savingProducts || productsLocked}
+                              />
+                            </div>
 
                             <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
                               <label style={{ fontSize: '10px', color: 'var(--text-muted)', fontWeight: '700', textTransform: 'uppercase' }}>Select Specification Document (PDF / DOCX / TXT / XLS / XLSX)</label>
