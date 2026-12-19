@@ -59,6 +59,9 @@ public class ApprovalController {
     @Autowired(required = false)
     private com.tenderpocket.repositories.TenderCancelRequestRepository cancelRequestRepository;
 
+    @Autowired(required = false)
+    private com.tenderpocket.services.TenderCorrectionService correctionService;
+
     @Autowired
     private TenderCommentRepository commentRepository;
 
@@ -109,6 +112,12 @@ public class ApprovalController {
         }
         counts.put("TOTAL", total);
         return counts;
+    }
+
+    /** Corrections of reopened steps waiting for this caller's check. They are always pending, never history. */
+    private static void addCorrections(Map<String, Long> counts, long n) {
+        counts.put("CORRECTION", n);
+        counts.merge("TOTAL", n, Long::sum);
     }
 
     private static void addCancellations(Map<String, Long> counts, long n) {
@@ -202,6 +211,10 @@ public class ApprovalController {
             else if ("HISTORY".equals(statusParam)) addCancellations(counts, cancelHistory);
         }
 
+        long correctionsWaiting = correctionService == null ? 0 : correctionService.waitingForCheck(role, username).size();
+        addCorrections(pendingCounts, correctionsWaiting);
+        if ("PENDING".equals(statusParam)) addCorrections(counts, correctionsWaiting);
+
         // Status counts for tabs (Pending vs History)
         List<Object[]> statusRows = approvalRepository.countByStatusForAdmin();
         Map<String, Long> statusCounts = new HashMap<>(Map.of(
@@ -233,6 +246,9 @@ public class ApprovalController {
             statusCounts.merge("HISTORY", cancelHistory, Long::sum);
             statusCounts.merge("TOTAL", cancelPending + cancelHistory, Long::sum);
         }
+
+        statusCounts.merge("PENDING", correctionsWaiting, Long::sum);
+        statusCounts.merge("TOTAL", correctionsWaiting, Long::sum);
 
         // For non-admin roles, status counts must reflect their role/team queue, not global DB totals
         if (!"Admin".equalsIgnoreCase(role)) {
@@ -627,6 +643,14 @@ public class ApprovalController {
 
         Tender tender = tOpt.get();
         String stage = approvalReq.getStage().name();
+
+        // The filing is not confirmed while a step is being corrected or has to be checked again.
+        if (correctionService != null && "APPROVED".equals(action) && "SUBMISSION_PENDING".equalsIgnoreCase(stage)) {
+            String lock = correctionService.submissionLock(tender.getId());
+            if (lock != null) {
+                return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of("success", false, "error", lock));
+            }
+        }
 
         // Concurrency safeguard: Verify tender is still at the approval request's stage
         String currentStage = tender.getCurrentStage() != null ? tender.getCurrentStage().toUpperCase() : "";

@@ -19,7 +19,14 @@ public enum PendingActionKey {
     DOC_VERIFY("Verify bid documents", Team.MIS, TenderWorkflowStage.DOC_VERIFICATION),
     DOC_FIX("Fix rejected documents", Team.EXECUTIVE, null),
     SUBMIT("Submit on portal", Team.EXECUTIVE, null),
-    SUBMIT_CONFIRM("Confirm portal submission", Team.MIS, TenderWorkflowStage.SUBMISSION_PENDING);
+    SUBMIT_CONFIRM("Confirm portal submission", Team.MIS, TenderWorkflowStage.SUBMISSION_PENDING),
+    // Steps reopened for correction (tenders.correction_steps)
+    CORRECT_STEP("Correct a reopened step", Team.EXECUTIVE, null),
+    CORRECT_STEP_MIS("Correct a reopened step", Team.MIS, null),
+    CHECK_CORRECTED_SPEC("Check a corrected technical spec", Team.CLEARANCE, null),
+    CHECK_CORRECTION("Check a corrected step", Team.MIS, null),
+    CHECK_AGAIN("Check a step again after a correction", Team.EXECUTIVE, null),
+    CHECK_AGAIN_MIS("Check a step again after a correction", Team.MIS, null);
 
     private final String label;
     private final Team owner;

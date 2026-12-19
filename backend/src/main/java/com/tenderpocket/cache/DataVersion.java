@@ -135,6 +135,11 @@ public final class DataVersion {
         notifyWorkflowListeners(tenderId);
     }
 
+    /** As {@link #tenderChanged(String)}, once the running transaction has committed. */
+    public static void tenderChangedAfterCommit(String tenderId) {
+        afterCommit(() -> tenderChanged(tenderId));
+    }
+
     /** Runs the task on this thread without notifying the workflow listeners about its own changes. */
     public static void runQuietly(Runnable task) {
         boolean previous = QUIET.get();

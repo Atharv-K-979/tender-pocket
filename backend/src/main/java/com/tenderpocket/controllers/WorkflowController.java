@@ -47,6 +47,15 @@ public class WorkflowController {
     @Autowired
     private com.tenderpocket.services.WorkflowSyncService workflowSyncService;
 
+    @Autowired(required = false)
+    private com.tenderpocket.services.TenderCorrectionService correctionService;
+
+    /** Refuses a submission while a step is being corrected or has to be checked again; null when it may go on. */
+    private ResponseEntity<?> submissionLocked(String tenderId) {
+        String lock = correctionService == null ? null : correctionService.submissionLock(tenderId);
+        return lock == null ? null : ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of("success", false, "error", lock));
+    }
+
     private boolean isSafeUrl(String url) {
         if (url == null || url.isBlank()) return true;
         String trimmed = url.trim().toLowerCase();
@@ -831,6 +840,8 @@ public class WorkflowController {
             return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of("success", false,
                     "error", "Payment approval is required before submission."));
         }
+        ResponseEntity<?> locked = submissionLocked(id);
+        if (locked != null) return locked;
         tender.setCurrentStage("SUBMISSION_PENDING");
         tenderRepository.save(tender);
 
@@ -1011,6 +1022,10 @@ public class WorkflowController {
         }
         String comment = body.get("comment") != null ? body.get("comment").toString().trim() : "Review completed by MIS Team.";
         String lossReasonMis = body.get("lossReasonMis") != null ? body.get("lossReasonMis").toString().trim() : "";
+        if ("APPROVED".equals(action) && "SUBMISSION_PENDING".equalsIgnoreCase(expectedStage)) {
+            ResponseEntity<?> locked = submissionLocked(id);
+            if (locked != null) return locked;
+        }
 
         // Parse optional prices from review body
         Double reqTpcPrice = positivePrice(body.get("tpcPurchasePrice"));

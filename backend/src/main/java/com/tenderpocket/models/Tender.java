@@ -285,6 +285,12 @@ public class Tender {
     @Column(name = "schedule_product_models", columnDefinition = "TEXT")
     private String scheduleProductModels;
 
+    /**
+     * Steps reopened for correction or to be checked again, e.g. "EMD:CORRECTING,PRICING:RECHECK"; null when
+     * there are none. Written only by TenderCorrectionService, so that no other save of the tender changes it.
+     */
+    @Column(name = "correction_steps", insertable = false, updatable = false)
+    private String correctionSteps;
 
     public Tender() {}
 
@@ -576,5 +582,8 @@ public class Tender {
 
     public String getScheduleProductModels() { return scheduleProductModels; }
     public void setScheduleProductModels(String scheduleProductModels) { this.scheduleProductModels = scheduleProductModels; }
+
+    public String getCorrectionSteps() { return correctionSteps; }
+    public void setCorrectionSteps(String correctionSteps) { this.correctionSteps = correctionSteps; }
 
 }

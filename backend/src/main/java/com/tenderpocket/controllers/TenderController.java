@@ -52,6 +52,9 @@ public class TenderController {
     @Autowired
     private com.tenderpocket.services.TenderProductService tenderProductService;
 
+    @Autowired(required = false)
+    private com.tenderpocket.services.TenderCorrectionService correctionService;
+
     @Autowired
     private com.tenderpocket.cache.TenderListSnapshot tenderListSnapshot;
 
@@ -1069,7 +1072,8 @@ public class TenderController {
             boolean match = username.equalsIgnoreCase(dbTender.getAssignedMisMemberSpec())
                     || "clearance".equalsIgnoreCase(dbTender.getAssignedMisMemberSpec())
                     || "Clearance Team".equalsIgnoreCase(dbTender.getAssignedMisMemberSpec())
-                    || "SPEC_CLEARANCE".equalsIgnoreCase(dbTender.getCurrentStage());
+                    || "SPEC_CLEARANCE".equalsIgnoreCase(dbTender.getCurrentStage())
+                    || (dbTender.getCorrectionSteps() != null && dbTender.getCorrectionSteps().contains("TECH_SPEC:"));
             if (!match) {
                 return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of("success", false, "error", "Access denied: Tender not assigned to Clearance Team"));
             }
@@ -1956,6 +1960,15 @@ public class TenderController {
         return ResponseEntity.ok(brochureResponse("Brochure document deleted.", tender, docsList));
     }
 
+    /** Whether a change marks the bid as submitted on the portal or confirms its filing. */
+    private static boolean submitsBid(Map<String, Object> body) {
+        Object submission = body.containsKey("submission_status") ? body.get("submission_status") : body.get("submissionStatus");
+        Object stage = body.containsKey("current_stage") ? body.get("current_stage") : body.get("currentStage");
+        return (submission != null && Set.of("PENDING", "APPROVED").contains(submission.toString().trim().toUpperCase(Locale.ROOT)))
+                || (body.get("status") != null && Set.of("SUBMITTED", "FILED").contains(body.get("status").toString().trim().toUpperCase(Locale.ROOT)))
+                || (stage != null && Set.of("SUBMISSION_PENDING", "SUBMITTED", "WIN_LOSS_PENDING").contains(stage.toString().trim().toUpperCase(Locale.ROOT)));
+    }
+
     @PatchMapping("/{id}")
     public ResponseEntity<?> updateTender(
             @RequestHeader(value = "x-user-role", required = false, defaultValue = "Admin") String userRole,
@@ -1978,6 +1991,14 @@ public class TenderController {
         // Field-level workflow authorization: reject attempts by unauthorized roles to modify workflow status, approval outcomes, payment fields, or confidential pricing
         if (!WorkflowPermissions.allowedPatch(body, tender.getCurrentStage(), userRole)) {
             return WorkflowPermissions.denied();
+        }
+
+        // The bid is not submitted (and its filing not confirmed) while a step is being corrected or checked again.
+        if (correctionService != null && submitsBid(body)) {
+            String lock = correctionService.submissionLock(id);
+            if (lock != null) {
+                return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of("success", false, "error", lock));
+            }
         }
 
         String requestedVerStatus = (String) (body.containsKey("verification_status") ? body.get("verification_status") : body.get("verificationStatus"));
@@ -2702,6 +2723,7 @@ public class TenderController {
         Tender tender = opt.get();
         tenderRepository.deleteById(id);
         tenderProductService.deleteFor(id);
+        if (correctionService != null) correctionService.deleteFor(id);
 
         // Audit Log
         ActivityLog log = new ActivityLog(
@@ -2909,6 +2931,11 @@ public class TenderController {
         String effectiveScheduleModels = (scheduleModelsJson != null && !scheduleModelsJson.isBlank())
                 ? scheduleModelsJson : scheduleModelsJsonCamel;
 
+        // Reopened for correction: a cleared specification may be generated again. The tender keeps its step and
+        // its clearance; the Clearance Team checks the new version as part of the correction.
+        boolean correcting = correctionService != null
+                && correctionService.withOwner(id, com.tenderpocket.services.CorrectionStep.TECH_SPEC).isPresent();
+
         Optional<Tender> opt = tenderRepository.findById(id);
         Tender tender;
         if (opt.isEmpty()) {
@@ -2924,7 +2951,7 @@ public class TenderController {
             tender = tenderRepository.save(tender);
         } else {
             tender = opt.get();
-            if ("Approved".equalsIgnoreCase(tender.getSpecVerificationStatus())) {
+            if (!correcting && "Approved".equalsIgnoreCase(tender.getSpecVerificationStatus())) {
                 return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of(
                         "success", false,
                         "error", "Technical specifications are already cleared. New PDF, DOCX, and XLSX files can only replace them through Clearance Team comply-with-deviations."
@@ -3120,6 +3147,7 @@ public class TenderController {
 
             if (AISpecificationIntelligenceService.isCompletedEmpty(extractedClauses)) {
                 String message = "No products found with applicable compliance requirements.";
+                if (correcting) tender = latestForCorrection(tender);
                 tender.setDownloadedDocs(appendOrUpdateDownloadedDocs(tender.getDownloadedDocs(),
                         List.of(Map.of("name", "Uploaded Input (" + originalFilename + ")", "filename", savedFilename,
                                 "local_path", inputDownloadUrl, "created_date", LocalDate.now().toString()))));
@@ -3211,11 +3239,19 @@ public class TenderController {
             }
             conversionMetrics.endRendering();
 
-            tender.setDownloadedDocs(appendOrUpdateDownloadedDocs(tender.getDownloadedDocs(), newDocs));
-            tender.setSpecVerificationStatus("Generated");
+            if (correcting) {
+                tender = latestForCorrection(tender);
+                tender.setDownloadedDocs(appendOrUpdateDownloadedDocs(withoutClearanceMarks(tender.getDownloadedDocs()), newDocs));
+            } else {
+                tender.setDownloadedDocs(appendOrUpdateDownloadedDocs(tender.getDownloadedDocs(), newDocs));
+                tender.setSpecVerificationStatus("Generated");
+            }
             complianceProgressService.update(id, "SAVING",
                     "Saving output files and document links.", 97, 0, 0, extractedClauses.size());
             tenderRepository.save(tender);
+            if (correcting) {
+                correctionService.recordNewVersion(id, com.tenderpocket.services.CorrectionStep.TECH_SPEC, Integer.parseInt(sheetVersion));
+            }
 
             // Audit Log
             boolean regenerated = !archivedSheets.isEmpty();
@@ -3263,6 +3299,30 @@ public class TenderController {
             failure.put("error", "Failed to upload technical specification: " + e.getMessage());
             failure.put("metrics", conversionMetrics != null ? conversionMetrics.snapshot() : Map.of());
             return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body(failure);
+        }
+    }
+
+    /** The tender as it is now: other steps may have been corrected while the specification was generated. */
+    private Tender latestForCorrection(Tender edited) {
+        Tender latest = tenderRepository.findById(edited.getId()).orElse(edited);
+        latest.setOfferedModel(edited.getOfferedModel());
+        latest.setSelectedModelId(edited.getSelectedModelId());
+        latest.setScheduleProductModels(edited.getScheduleProductModels());
+        return latest;
+    }
+
+    /** A sheet generated again is no longer the file the Clearance Team uploaded. */
+    private String withoutClearanceMarks(String docsJson) {
+        List<Map<String, Object>> docs = parseDownloadedDocs(docsJson);
+        for (Map<String, Object> doc : docs) {
+            if (String.valueOf(doc.get("filename")).toLowerCase(Locale.ROOT).startsWith(TECH_SPEC_STEM.toLowerCase(Locale.ROOT) + ".")) {
+                doc.keySet().removeAll(Set.of("superior", "uploaded_by", "source"));
+            }
+        }
+        try {
+            return mapper.writeValueAsString(docs);
+        } catch (Exception e) {
+            return docsJson;
         }
     }
 
@@ -3856,6 +3916,90 @@ public class TenderController {
         } catch (Exception e) {
             return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
                     .body(Map.of("success", false, "error", "Failed to save EMD receipt: " + e.getMessage()));
+        }
+    }
+
+    /** A new EMD receipt while the EMD step is reopened. The receipt attached before is kept. */
+    @PostMapping(value = "/{id}/corrections/{correctionId}/receipt", consumes = org.springframework.http.MediaType.MULTIPART_FORM_DATA_VALUE)
+    public ResponseEntity<?> uploadCorrectionReceipt(
+            @PathVariable("id") String id,
+            @PathVariable("correctionId") Long correctionId,
+            @RequestParam("file") org.springframework.web.multipart.MultipartFile file) {
+        if (!WorkflowPermissions.allowed(UPLOAD_SPEC)) return WorkflowPermissions.denied();
+        if (file == null || file.isEmpty()) {
+            return ResponseEntity.badRequest().body(Map.of("success", false, "error", "No file provided"));
+        }
+        String original = file.getOriginalFilename() != null ? file.getOriginalFilename() : "receipt.pdf";
+        // "EMD_Receipt" in the name keeps the file confidential (see getDocument).
+        String fileName = "EMD_Receipt_" + id + "_correction" + correctionId + "_" + original.replaceAll("[^a-zA-Z0-9._-]", "_");
+        String path = "/documents/" + id + "/" + fileName;
+        try {
+            byte[] bytes = file.getBytes();
+            correctionService.attachReceipt(id, correctionId, path, WorkflowPermissions.role(), WorkflowPermissions.username());
+            persistDocument(id, fileName, bytes, file.getContentType() != null ? file.getContentType() : "application/pdf");
+            return ResponseEntity.ok(Map.of("success", true, "path", path, "message", "Receipt attached to the correction."));
+        } catch (com.tenderpocket.services.TenderCorrectionService.CorrectionException e) {
+            return ResponseEntity.status(e.getStatus()).body(Map.of("success", false, "error", e.getMessage()));
+        } catch (Exception e) {
+            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
+                    .body(Map.of("success", false, "error", "Failed to save the receipt: " + e.getMessage()));
+        }
+    }
+
+    /**
+     * The Clearance Team's own PDF, Word and Excel specification, uploaded while it checks a correction. They
+     * take the usual file names; the sheets they replace are kept as an earlier version.
+     */
+    @PostMapping(value = "/{id}/corrections/{correctionId}/spec-files", consumes = org.springframework.http.MediaType.MULTIPART_FORM_DATA_VALUE)
+    public ResponseEntity<?> uploadCorrectionSpecFiles(
+            @PathVariable("id") String id,
+            @PathVariable("correctionId") Long correctionId,
+            @RequestParam(value = "pdfFile", required = false) org.springframework.web.multipart.MultipartFile pdf,
+            @RequestParam(value = "docxFile", required = false) org.springframework.web.multipart.MultipartFile docx,
+            @RequestParam(value = "xlsxFile", required = false) org.springframework.web.multipart.MultipartFile xlsx) {
+        if (!WorkflowPermissions.allowed(APPROVE_SPEC)) return WorkflowPermissions.denied();
+        String username = WorkflowPermissions.username();
+        String[] extensions = {".pdf", ".docx", ".xlsx"};
+        String[] types = {"application/pdf",
+                "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"};
+        org.springframework.web.multipart.MultipartFile[] files = {pdf, docx, xlsx};
+        for (int i = 0; i < files.length; i++) {
+            String name = files[i] == null || files[i].getOriginalFilename() == null ? "" : files[i].getOriginalFilename().toLowerCase(Locale.ROOT);
+            if (files[i] == null || files[i].isEmpty() || !name.endsWith(extensions[i])) {
+                return ResponseEntity.badRequest().body(Map.of("success", false,
+                        "error", "Upload all three files: one PDF (.pdf), one Word (.docx) and one Excel (.xlsx)."));
+            }
+        }
+        try {
+            correctionService.requireChecker(id, correctionId, com.tenderpocket.services.CorrectionStep.TECH_SPEC,
+                    WorkflowPermissions.role(), username);
+            Tender tender = tenderRepository.findById(id).orElseThrow();
+            byte[][] contents = {pdf.getBytes(), docx.getBytes(), xlsx.getBytes()};
+            List<Map<String, String>> docs = new ArrayList<>(archiveTechSpecSheets(tender));
+            String version = String.valueOf(nextVersion(tender.getDownloadedDocs(), docs, TECH_SPEC_STEM + "_v"));
+            for (int i = 0; i < files.length; i++) {
+                String fileName = TECH_SPEC_STEM + extensions[i];
+                persistDocument(id, fileName, contents[i], types[i]);
+                docs.add(Map.of(
+                        "name", "Combined Technical Specifications (" + extensions[i].substring(1).toUpperCase(Locale.ROOT) + ") [Clearance Superior]",
+                        "filename", fileName,
+                        "local_path", "/documents/" + id + "/" + fileName,
+                        "created_date", LocalDate.now().toString(),
+                        "version", version,
+                        "source", "clearance_replacement",
+                        "uploaded_by", username));
+            }
+            tender = tenderRepository.findById(id).orElseThrow();
+            tender.setDownloadedDocs(appendOrUpdateDownloadedDocs(tender.getDownloadedDocs(), docs));
+            tenderRepository.save(tender);
+            correctionService.recordClearanceFiles(id, correctionId);
+            return ResponseEntity.ok(Map.of("success", true, "message", "Specification files uploaded."));
+        } catch (com.tenderpocket.services.TenderCorrectionService.CorrectionException e) {
+            return ResponseEntity.status(e.getStatus()).body(Map.of("success", false, "error", e.getMessage()));
+        } catch (Exception e) {
+            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
+                    .body(Map.of("success", false, "error", "Failed to save the specification files: " + e.getMessage()));
         }
     }
 

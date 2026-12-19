@@ -88,6 +88,8 @@ interface Props {
   /** Model numbers from the Product Catalogue, offered as suggestions; any other number can be typed. */
   modelSuggestions?: string[];
   disabled?: boolean;
+  /** Only model numbers can be changed (a document step is reopened for correction). */
+  modelsOnly?: boolean;
   idPrefix: string;
 }
 
@@ -112,7 +114,8 @@ const headerStyle: React.CSSProperties = {
 };
 
 /** Table of a tender's products: name and quantity, and the model number when asked for. */
-export default function TenderProductsEditor({ rows, onChange, showModel, modelSuggestions = [], disabled = false, idPrefix }: Props) {
+export default function TenderProductsEditor({ rows, onChange, showModel, modelSuggestions = [], disabled = false, modelsOnly = false, idPrefix }: Props) {
+  const listDisabled = disabled || modelsOnly;
   const datalistId = `${idPrefix}-model-suggestions`;
   const update = (index: number, field: keyof TenderProductRow, value: string) => {
     onChange(rows.map((row, i) => (i === index ? { ...row, [field]: value } : row)));
@@ -144,7 +147,7 @@ export default function TenderProductsEditor({ rows, onChange, showModel, modelS
                   placeholder="e.g. Deep Freezer"
                   value={row.name}
                   maxLength={500}
-                  disabled={disabled}
+                  disabled={listDisabled}
                   onChange={e => update(index, 'name', e.target.value)}
                   style={inputStyle}
                 />
@@ -157,7 +160,7 @@ export default function TenderProductsEditor({ rows, onChange, showModel, modelS
                   step={1}
                   placeholder="Qty"
                   value={row.quantity}
-                  disabled={disabled}
+                  disabled={listDisabled}
                   onChange={e => update(index, 'quantity', e.target.value)}
                   style={inputStyle}
                 />
@@ -181,13 +184,13 @@ export default function TenderProductsEditor({ rows, onChange, showModel, modelS
                 <button
                   type="button"
                   title="Remove this product"
-                  disabled={disabled || rows.length <= 1}
+                  disabled={listDisabled || rows.length <= 1}
                   onClick={() => remove(index)}
                   style={{
                     background: 'transparent',
                     border: 'none',
                     color: rows.length <= 1 ? 'var(--text-muted)' : '#ef4444',
-                    cursor: disabled || rows.length <= 1 ? 'not-allowed' : 'pointer',
+                    cursor: listDisabled || rows.length <= 1 ? 'not-allowed' : 'pointer',
                     opacity: rows.length <= 1 ? 0.4 : 1,
                     padding: '4px'
                   }}
@@ -208,7 +211,7 @@ export default function TenderProductsEditor({ rows, onChange, showModel, modelS
         <button
           type="button"
           className="btn btn-secondary"
-          disabled={disabled}
+          disabled={listDisabled}
           onClick={add}
           style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12px', padding: '6px 12px' }}
         >

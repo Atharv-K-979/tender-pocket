@@ -3,6 +3,7 @@
 import React from 'react';
 import { Tender } from '@/lib/db';
 import { PIPELINE_STEPS, isBrochurePending, isBrochureUploaded, resolveTenderStageDetails } from '@/lib/tenderStatus';
+import { CORRECTION_LOOK, correctionCircles } from '@/lib/corrections';
 import { AlertCircle, Clock, CheckCircle2, ShieldCheck, Calculator, Lock } from 'lucide-react';
 
 interface WorkflowPipelineStepperProps {
@@ -24,6 +25,8 @@ export default function WorkflowPipelineStepper({
   // The brochure runs alongside the pipeline, so it is shown as a badge, not as a step
   const brochurePending = isBrochurePending(tender);
   const brochureUploaded = isBrochureUploaded(tender);
+  // Steps reopened for correction (orange) or to be checked again (amber); they lock the final submission
+  const corrections = correctionCircles(tender);
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '14px', width: '100%' }}>
@@ -78,7 +81,7 @@ export default function WorkflowPipelineStepper({
       )}
 
       {/* Stepper track */}
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', position: 'relative', padding: '0 6px', margin: '4px 0' }}>
+      <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', position: 'relative', padding: '0 6px', margin: '4px 0' }}>
         {/* Inactive base line connecting 1 to 7 */}
         <div style={{
           position: 'absolute',
@@ -107,6 +110,8 @@ export default function WorkflowPipelineStepper({
           const isCurrent = stage.currentStepIndex === idx && !stage.isWon && !stage.isLost;
           const isDualTrackStep = step.num === 5;
           const isSubmitStep = step.num === 6;
+          const correction = corrections.get(step.num);
+          const look = correction ? CORRECTION_LOOK[correction] : null;
 
           return (
             <div key={step.num} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', zIndex: 1, minWidth: '44px' }}>
@@ -114,9 +119,9 @@ export default function WorkflowPipelineStepper({
                 width: '24px',
                 height: '24px',
                 borderRadius: '50%',
-                backgroundColor: isDone ? '#10b981' : isCurrent ? 'var(--primary)' : 'var(--bg-card)',
-                border: isDone ? '2px solid #10b981' : isCurrent ? '2px solid var(--primary)' : '2px solid var(--border-color)',
-                color: isDone || isCurrent ? '#fff' : 'var(--text-muted)',
+                backgroundColor: look ? look.color : isDone ? '#10b981' : isCurrent ? 'var(--primary)' : 'var(--bg-card)',
+                border: look ? `2px solid ${look.color}` : isDone ? '2px solid #10b981' : isCurrent ? '2px solid var(--primary)' : '2px solid var(--border-color)',
+                color: look || isDone || isCurrent ? '#fff' : 'var(--text-muted)',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
@@ -125,7 +130,7 @@ export default function WorkflowPipelineStepper({
                 boxShadow: isCurrent ? '0 0 10px rgba(99, 102, 241, 0.45)' : undefined,
                 transition: 'all 0.2s ease'
               }}>
-                {isDone ? '✓' : isSubmitStep && !stage.canFinalSubmit && !isDone ? <Lock size={11} /> : step.num}
+                {look ? (correction === 'RECHECK' ? '!' : '↺') : isDone ? '✓' : isSubmitStep && (!stage.canFinalSubmit || corrections.size > 0) ? <Lock size={11} /> : step.num}
               </div>
               <span style={{
                 fontSize: '9.5px',
@@ -137,6 +142,9 @@ export default function WorkflowPipelineStepper({
               }}>
                 {step.short}
               </span>
+              {look && (
+                <span style={{ fontSize: '9px', fontWeight: 700, color: look.color, whiteSpace: 'nowrap' }}>{look.label}</span>
+              )}
             </div>
           );
         })}
@@ -179,8 +187,23 @@ export default function WorkflowPipelineStepper({
         </div>
       )}
 
+      {/* Open corrections come before the usual next action */}
+      {showActionBanner && corrections.size > 0 && (
+        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', padding: '12px 16px', borderRadius: '10px', background: 'rgba(249, 115, 22, 0.08)', border: '1px solid rgba(249, 115, 22, 0.35)', marginTop: '2px' }}>
+          <AlertCircle size={18} color="#f97316" style={{ flexShrink: 0 }} />
+          <div style={{ display: 'flex', flexDirection: 'column' }}>
+            <span style={{ fontSize: '13px', fontWeight: '700', color: 'var(--text-primary)' }}>
+              {PIPELINE_STEPS.filter(s => corrections.has(s.num)).map(s => `${s.short}: ${CORRECTION_LOOK[corrections.get(s.num)!].label.toLowerCase()}`).join(' · ')}
+            </span>
+            <span style={{ fontSize: '11.5px', color: 'var(--text-muted)', marginTop: '2px' }}>
+              Final submission is locked until no step is orange or amber. All other work is kept.
+            </span>
+          </div>
+        </div>
+      )}
+
       {/* Action / Blocker Callout Banner */}
-      {showActionBanner && (
+      {showActionBanner && corrections.size === 0 && (
         <div style={{
           display: 'flex',
           justifyContent: 'space-between',

@@ -176,6 +176,68 @@ class SpecificationUploadContractTest {
         }
     }
 
+    /** A reopened step: the cleared specification is generated again without losing its clearance or newer values. */
+    @Test
+    void aReopenedSpecificationIsGeneratedAgainAndKeepsTheClearance() throws Exception {
+        String id = "compliance-correction-" + UUID.randomUUID();
+        Path output = Path.of("public", "documents", id);
+        var repository = mock(TenderRepository.class);
+        // Read again before saving: by then another step of the tender was corrected.
+        when(repository.findById(id)).thenReturn(Optional.of(clearedTender(id, 300)), Optional.of(clearedTender(id, 350)));
+        var corrections = mock(TenderCorrectionService.class);
+        var controller = new TenderController();
+        ReflectionTestUtils.setField(controller, "tenderProductService", productServiceFor("Pump|PA-02"));
+        ReflectionTestUtils.setField(controller, "tenderRepository", repository);
+        ReflectionTestUtils.setField(controller, "correctionService", corrections);
+        ReflectionTestUtils.setField(controller, "activityLogRepository", mock(ActivityLogRepository.class));
+        ReflectionTestUtils.setField(controller, "complianceProgressService", new ComplianceProgressService());
+        ReflectionTestUtils.setField(controller, "documentGeneratorService", new DocumentGeneratorService() {
+            @Override public List<String[]> parseSpecificationClauses(byte[] input, String name, Map<String, String> data,
+                    ConversionProgressListener listener, ComplianceConversionMetrics metrics) {
+                metrics.setDocumentCounts(1, 1);
+                return List.<String[]>of(new String[]{"1.1", "Capacity 20 litres", "", "", "", "Pump", "-", "PDF p. 1"});
+            }
+            @Override public byte[] generateCombinedSheetPdf(Map<String, String> data, List<SpecificationSheetContent.Product> p) { return new byte[]{1}; }
+            @Override public byte[] generateCombinedSheetDocx(Map<String, String> data, List<SpecificationSheetContent.Product> p) { return new byte[]{2}; }
+            @Override public byte[] generateCombinedSheetXlsx(Map<String, String> data, List<SpecificationSheetContent.Product> p) { return new byte[]{3}; }
+        });
+        var file = new MockMultipartFile("file", "spec.pdf", "application/pdf", new byte[]{1});
+        String originalHome = System.getProperty("user.home");
+        try {
+            System.setProperty("user.home", testHome.toString());
+            when(corrections.withOwner(id, CorrectionStep.TECH_SPEC)).thenReturn(Optional.empty());
+            assertEquals(409, controller.uploadTechSpec("Tender Executive", "test", id, file, null, null, null, null, null).getStatusCode().value());
+
+            when(corrections.withOwner(id, CorrectionStep.TECH_SPEC)).thenReturn(Optional.of(new com.tenderpocket.models.TenderCorrection()));
+            when(repository.findById(id)).thenReturn(Optional.of(clearedTender(id, 300)), Optional.of(clearedTender(id, 350)));
+            var response = controller.uploadTechSpec("Tender Executive", "test", id, file, null, null, null, null, null);
+            assertEquals(200, response.getStatusCode().value(), String.valueOf(response.getBody()));
+            var saved = org.mockito.ArgumentCaptor.forClass(Tender.class);
+            verify(repository).save(saved.capture());
+            assertEquals("Approved", saved.getValue().getSpecVerificationStatus());
+            assertEquals(350, saved.getValue().getBidQty());
+            assertFalse(saved.getValue().getDownloadedDocs().contains("clearance_replacement"));
+            verify(corrections).recordNewVersion(eq(id), eq(CorrectionStep.TECH_SPEC), anyInt());
+        } finally {
+            System.setProperty("user.home", originalHome);
+            if (Files.isDirectory(output)) {
+                try (var files = Files.list(output)) {
+                    for (Path each : files.toList()) Files.delete(each);
+                }
+                Files.delete(output);
+            }
+        }
+    }
+
+    private static Tender clearedTender(String id, int quantity) {
+        Tender tender = new Tender();
+        tender.setId(id); tender.setTitle("Pump"); tender.setStatus("Participating"); tender.setBidQty(quantity);
+        tender.setSpecVerificationStatus("Approved");
+        tender.setDownloadedDocs("[{\"filename\":\"Combined_Technical_Data_Sheet.pdf\",\"local_path\":\"/documents/" + id
+                + "/Combined_Technical_Data_Sheet.pdf\",\"source\":\"clearance_replacement\"}]");
+        return tender;
+    }
+
     @Test
     void adminBidPackPermissionStillRequiresARealTender() {
         var controller = new TenderController();

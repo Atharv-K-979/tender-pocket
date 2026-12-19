@@ -434,10 +434,13 @@ export async function POST(
       return NextResponse.json({ success: false, skipped: true, error: SKIPPED_TENDER_ERROR }, { status: 409 });
     }
 
+    // Reopened for correction: the package is generated again at any later step, also after submission.
+    const beingCorrected = String(tender.correction_steps || '').includes('BID_DOCS:CORRECTING');
+
     const storedStatus = String(tender.status || '');
     const storedStage = String(tender.current_stage || tender.currentStage || '').toUpperCase();
-    if (['Submitted', 'Filed', 'Won', 'Lost', 'Awarded', 'Not Awarded'].includes(storedStatus)
-        || ['SUBMITTED', 'WIN_LOSS_PENDING', 'WON', 'LOST'].includes(storedStage)) {
+    if (!beingCorrected && (['Submitted', 'Filed', 'Won', 'Lost', 'Awarded', 'Not Awarded'].includes(storedStatus)
+        || ['SUBMITTED', 'WIN_LOSS_PENDING', 'WON', 'LOST'].includes(storedStage))) {
       return NextResponse.json({
         success: false,
         error: 'This tender is already submitted, so its bid documents can no longer be generated again.'
@@ -684,7 +687,7 @@ export async function POST(
       || tender.payment_status === 'Exempt' || tender.paymentStatus === 'Exempt'
       || tender.emd_status === 'EXEMPT_SKIPPED';
     // A regeneration never moves the tender back: once it is past the bid step, its step and EMD state stay.
-    const pastBidStep = keptBidDocs.kept > 0 && BID_STEP_PASSED_STAGES.includes(storedStage);
+    const pastBidStep = beingCorrected || (keptBidDocs.kept > 0 && BID_STEP_PASSED_STAGES.includes(storedStage));
     const nextStage = pastBidStep ? storedStage : (emdExempt ? 'DUAL_TRACK' : 'EMD_PAYMENT');
     const nextPayment = pastBidStep
       ? (tender.payment_status || tender.paymentStatus || 'None')
@@ -747,6 +750,12 @@ export async function POST(
           console.error(`[generate-bid-docs] Backend PATCH returned ${patchRes.status}: ${errText}`);
         } else {
           console.log(`[generate-bid-docs] Backend successfully updated tender ${id} with bid docs`);
+          if (beingCorrected) {
+            // Tells the open correction that its corrected package exists.
+            await fetch(`${backendUrl}/api/tenders/${encodeURIComponent(id)}/corrections/bid-docs-version`, {
+              method: 'POST', headers, body: JSON.stringify({ version: bidVersion }), signal: controller.signal, cache: 'no-store'
+            });
+          }
         }
       } catch (patchErr) {
         console.error('[generate-bid-docs] Failed to notify backend:', patchErr);

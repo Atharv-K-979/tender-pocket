@@ -37,6 +37,9 @@ public class WorkflowSyncController {
     @Autowired
     private TenderRepository tenderRepository;
 
+    @Autowired(required = false)
+    private com.tenderpocket.services.TenderCorrectionService correctionService;
+
     private String getUsername() {
         Authentication auth = SecurityContextHolder.getContext().getAuthentication();
         return (auth != null && auth.isAuthenticated()) ? auth.getName() : "user";
@@ -639,6 +642,11 @@ public class WorkflowSyncController {
         if (state == null || !Boolean.TRUE.equals(state.getCanFinalSubmit())) {
             return ResponseEntity.status(HttpStatus.PRECONDITION_FAILED)
                     .body(Map.of("success", false, "error", "Submission is locked until both Commercial Pricing (Track A) and Full Document Verification (Track B) are approved."));
+        }
+
+        String lock = correctionService == null ? null : correctionService.submissionLock(tenderId);
+        if (lock != null) {
+            return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of("success", false, "error", lock));
         }
 
         String ackPath = body != null ? body.getOrDefault("ackDocPath", "") : "";

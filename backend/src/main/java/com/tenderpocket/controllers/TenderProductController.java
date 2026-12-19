@@ -6,6 +6,8 @@ import com.tenderpocket.models.Tender;
 import com.tenderpocket.models.TenderProduct;
 import com.tenderpocket.repositories.ActivityLogRepository;
 import com.tenderpocket.repositories.TenderRepository;
+import com.tenderpocket.services.CorrectionStep;
+import com.tenderpocket.services.TenderCorrectionService;
 import com.tenderpocket.services.TenderProductLines;
 import com.tenderpocket.services.TenderProductService;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -35,6 +37,9 @@ public class TenderProductController {
     @Autowired
     private ActivityLogRepository activityLogRepository;
 
+    @Autowired(required = false)
+    private TenderCorrectionService correctionService;
+
     @GetMapping("/{id}/products")
     public ResponseEntity<?> list(@PathVariable("id") String id) {
         Optional<Tender> opt = tenderRepository.findById(id);
@@ -55,7 +60,12 @@ public class TenderProductController {
             return ResponseEntity.status(HttpStatus.NOT_FOUND).body(Map.of("success", false, "error", "Tender not found"));
         }
         Tender tender = opt.get();
-        if (TenderProductService.isLocked(tender)) {
+        // After submission only model numbers change, and only while a document step is reopened for correction.
+        boolean locked = TenderProductService.isLocked(tender);
+        boolean modelsOnly = locked && correctionService != null
+                && (correctionService.withOwner(id, CorrectionStep.TECH_SPEC).isPresent()
+                    || correctionService.withOwner(id, CorrectionStep.BID_DOCS).isPresent());
+        if (locked && !modelsOnly) {
             return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of("success", false,
                     "error", "This tender is already submitted, so its products can no longer be changed."));
         }
@@ -76,6 +86,10 @@ public class TenderProductController {
         String username = WorkflowPermissions.username();
         List<TenderProduct> saved;
         try {
+            if (modelsOnly && !tenderProductService.sameProducts(tender, products)) {
+                return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of("success", false,
+                        "error", "This tender is already submitted. Here only model numbers can be corrected; products and quantities are corrected in the Assignment step."));
+            }
             saved = tenderProductService.replace(tender, products, username);
         } catch (IllegalArgumentException e) {
             return ResponseEntity.badRequest().body(Map.of("success", false, "error", e.getMessage()));

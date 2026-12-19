@@ -111,6 +111,13 @@ public class TenderProductService {
         return savedRows;
     }
 
+    /** Whether a new list has the tender's present products and quantities, so that only model numbers differ. */
+    public boolean sameProducts(Tender tender, List<Map<String, Object>> rawProducts) {
+        List<String> before = linesOrDefault(tender).stream().map(l -> l.name().toLowerCase(Locale.ROOT) + "|" + l.quantityText()).sorted().toList();
+        List<String> after = validate(rawProducts).stream().map(l -> l.name().toLowerCase(Locale.ROOT) + "|" + l.quantityText()).sorted().toList();
+        return before.equals(after);
+    }
+
     @Transactional
     public void deleteFor(String tenderId) {
         productRepository.deleteByTenderId(tenderId);

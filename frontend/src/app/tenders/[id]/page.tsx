@@ -38,6 +38,7 @@ import { canPerform, canonicalRole, canReviewAssignment, isAuthorizedForEmdRecei
 import WorkflowPipelineStepper from '@/app/components/WorkflowPipelineStepper';
 import TenderDiscussion from '@/app/components/TenderDiscussion';
 import TenderCancelPanel from '@/app/components/TenderCancelPanel';
+import StepCorrection from '@/app/components/StepCorrection';
 import TenderProductsEditor, {
   TenderProductRow,
   TenderProductsResponse,
@@ -50,6 +51,7 @@ import TenderProductsEditor, {
 import { areBidDocsGenerated, hasWorkingPathSaved, isBrochurePending, isBrochureUploaded } from '@/lib/tenderStatus';
 import { listDocumentVersions, type GeneratedDocKind } from '@/lib/documentVersions';
 import { classifyByRefNo, getClassificationDisplay, getClassificationLabel, getSourceBadgeLabel, getSourcePortalLabel } from '@/lib/tenderClassification';
+import type { CorrectionStepName, CorrectionsView } from '@/lib/corrections';
 import { fetchJsonWithEtag, getTenderSummary } from '@/lib/clientCache';
 
 interface Toast {
@@ -360,6 +362,8 @@ export default function TenderDetailPage() {
   const [toast, setToast] = useState<Toast>({ message: '', type: 'success', show: false });
   // Bumped when the skip banner or the Skip Tender card changed the skip state, so both reload it.
   const [cancelPanelKey, setCancelPanelKey] = useState(0);
+  // Steps reopened for correction, and who may do what with them (see StepCorrection).
+  const [corrections, setCorrections] = useState<CorrectionsView | null>(null);
 
   const localEditsRef = useRef<any>({});
   localEditsRef.current = {
@@ -455,6 +459,7 @@ export default function TenderDetailPage() {
     if (!(currentUser && id)) return;
     fetchTenderDetails();
     fetchComments(id);
+    fetchCorrections();
     fetchMisTeamMembers();
 
     // Background refresh every 15 s: never two at once, paused while the browser tab is hidden (and
@@ -469,7 +474,7 @@ export default function TenderDetailPage() {
       if (!document.hidden && !running) {
         running = true;
         try {
-          await Promise.all([fetchTenderDetails(true), fetchComments(id, true)]);
+          await Promise.all([fetchTenderDetails(true), fetchComments(id, true), fetchCorrections(true)]);
         } finally {
           running = false;
         }
@@ -652,6 +657,17 @@ export default function TenderDetailPage() {
       }
     } catch (e) {
       console.error('Failed to fetch comments:', e);
+    }
+  };
+
+  const fetchCorrections = async (onlyIfChanged = false) => {
+    if (!id) return;
+    try {
+      const result = await fetchJsonWithEtag<CorrectionsView>(fetchWithAuth, `/api/tenders/${id}/corrections`, responseCacheKey());
+      if (onlyIfChanged && !result.changed) return;
+      if (result.ok && result.data?.success) setCorrections(result.data);
+    } catch (e) {
+      console.error('Failed to load corrections:', e);
     }
   };
 
@@ -1445,6 +1461,7 @@ export default function TenderDetailPage() {
             setSelectedTender(prev => prev?.id === tenderId ? { ...prev, ...result.tender } : prev);
           }
         }
+        fetchCorrections();
       } catch (refreshError) {
         console.error('Sheets were generated, but refreshing tender details failed:', refreshError);
       }
@@ -1774,7 +1791,7 @@ export default function TenderDetailPage() {
           downloaded_docs: data.downloadedDocs || prev.downloaded_docs,
           downloadedDocs: data.downloadedDocs || prev.downloadedDocs
         } : null);
-        await fetchTenderDetails();
+        await Promise.all([fetchTenderDetails(), fetchCorrections()]);
       } else {
         showToast(data.error || 'Failed to generate bid documents.', 'error');
       }
@@ -1826,6 +1843,80 @@ export default function TenderDetailPage() {
     );
   };
 
+  const correctionOf = (step: CorrectionStepName) => corrections?.steps.find(s => s.step === step)?.correction;
+  // While a document step is reopened, its document is generated again and only model numbers can change.
+  const correctsBidDocs = Boolean(correctionOf('BID_DOCS')?.canCorrect);
+
+  const renderSpecCorrectionTools = () => (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+      <TenderProductsEditor
+        idPrefix="correct-spec-products"
+        rows={productRows}
+        onChange={setProductRows}
+        showModel={true}
+        modelsOnly={true}
+        modelSuggestions={modelSuggestions}
+        disabled={uploadingTechSpec || savingProducts}
+      />
+      <label style={{ fontSize: '11px', fontWeight: 700, color: 'var(--text-muted)' }}>
+        Specification document (choose a file only if the document itself was wrong)
+        <input
+          type="file"
+          id="correct-spec-file"
+          disabled={uploadingTechSpec}
+          accept=".pdf,.docx,.doc,.txt,.xlsx,.xls"
+          style={{ display: 'block', marginTop: '4px', fontSize: '12px', color: 'var(--text-primary)' }}
+        />
+      </label>
+      <button
+        type="button"
+        className="btn btn-secondary"
+        disabled={uploadingTechSpec}
+        style={{ alignSelf: 'flex-start', fontSize: '12px', padding: '7px 14px' }}
+        onClick={async () => {
+          const input = document.getElementById('correct-spec-file') as HTMLInputElement | null;
+          await handleTechSpecUpload(input?.files?.[0] || null);
+          if (input) input.value = '';
+        }}
+      >
+        {uploadingTechSpec ? 'Generating...' : 'Generate technical specification again'}
+      </button>
+      {uploadingTechSpec && techSpecProgress?.message && (
+        <div style={{ fontSize: '11.5px', color: 'var(--text-secondary)' }}>
+          {techSpecProgress.message}{typeof techSpecProgress.percent === 'number' ? ` (${techSpecProgress.percent}%)` : ''}
+        </div>
+      )}
+      {renderDocVersions('spec')}
+    </div>
+  );
+
+  const renderBidDocsCorrectionTools = () => (
+    <button
+      type="button"
+      className="btn btn-secondary"
+      disabled={generatingBidDocs}
+      style={{ alignSelf: 'flex-start', fontSize: '12px', padding: '7px 14px' }}
+      onClick={openBidDocForm}
+    >
+      {generatingBidDocs ? 'Generating...' : 'Generate bid documents again'}
+    </button>
+  );
+
+  /** "Reopen for correction" of one step, shown in that step's card. */
+  const renderCorrection = (step: CorrectionStepName) => (
+    <StepCorrection
+      step={step}
+      view={corrections}
+      tenderId={String(selectedTender?.id || id)}
+      fetchWithAuth={fetchWithAuth}
+      showToast={showToast}
+      onChanged={() => { fetchTenderDetails(true); fetchCorrections(); loadTenderProducts(); }}
+      executives={executivesList}
+      documentTools={step === 'TECH_SPEC' ? renderSpecCorrectionTools() : step === 'BID_DOCS' ? renderBidDocsCorrectionTools() : undefined}
+      getDocUrl={getDocDownloadUrl}
+    />
+  );
+
   // Sequential Pipeline Stage Visibility:
   // When a tender is at stage 1, do not show remaining stages in the frontend to any user.
   // The horizontal sections in the tender are only visible if previous required changes are completed.
@@ -1873,7 +1964,9 @@ export default function TenderDetailPage() {
     selectedTender?.status === 'Filed'
   )) || isOutcomeState;
 
-  const canFinalSubmit = isStep5Complete && !isStep6Complete;
+  // Locked while a step is being corrected or has to be checked again.
+  const hasOpenCorrections = Boolean(selectedTender?.correction_steps);
+  const canFinalSubmit = isStep5Complete && !isStep6Complete && !hasOpenCorrections;
 
   const isOperationalRole = currentUser?.role !== 'Specification Team' && currentUser?.role !== 'Clearance Team' && !isBrochureRole;
 
@@ -3217,6 +3310,17 @@ export default function TenderDetailPage() {
                 )}
               </div>
 
+              {/* 1. Assignment: shown once it is finished, for its correction */}
+              {corrections?.steps.some(s => s.step === 'ASSIGNMENT' && s.finished && (s.canReopen || s.state || corrections.history.some(c => c.step === 'ASSIGNMENT'))) && (
+                <div style={{ background: 'var(--bg-card)', padding: '20px', borderRadius: '12px', border: '1px solid var(--border-color)' }}>
+                  <h4 style={{ margin: '0 0 8px 0', fontSize: '14px', fontWeight: '700', color: 'var(--text-primary)' }}>1. Assignment</h4>
+                  <div style={{ fontSize: '12.5px', color: 'var(--text-secondary)', marginBottom: '10px', lineHeight: 1.6 }}>
+                    Executive: <strong>{assignedExecutiveOf(selectedTender.mis_executive) || '-'}</strong> · Bid quantity: <strong>{selectedTender.bid_qty ?? '-'}</strong> · Quoted quantity: <strong>{selectedTender.quoted_qty ?? '-'}</strong>
+                  </div>
+                  {renderCorrection('ASSIGNMENT')}
+                </div>
+              )}
+
               {/* 2. Technical Specification Clearance Card */}
               <div style={{ background: 'var(--bg-card)', padding: '20px', borderRadius: '12px', border: '1px solid var(--border-color)' }}>
                 <div style={{ display: 'grid', gridTemplateColumns: '1.2fr 1fr', gap: '24px' }}>
@@ -3236,6 +3340,8 @@ export default function TenderDetailPage() {
                         {selectedTender.spec_verification_status || 'Not Started'}
                       </span>
                     </div>
+
+                    {renderCorrection('TECH_SPEC')}
 
                     <p style={{ fontSize: '12.5px', color: 'var(--text-secondary)', marginBottom: '16px', lineHeight: '1.5' }}>
                       Choose All Comply to send this tender to the Tender Executive for the bid package (the Brochure Team is asked for the brochure at the same time), or Comply with deviations and upload three replacement documents. Those new PDF, DOCX, and XLSX files replace the previous specification documents and continue through the rest of the tender.
@@ -4127,6 +4233,8 @@ export default function TenderDetailPage() {
                     </span>
                   </div>
 
+                  {renderCorrection('BID_DOCS')}
+
                   <p style={{ fontSize: '12.5px', color: 'var(--text-secondary)', marginBottom: '14px', lineHeight: '1.5' }}>
                     After clearance, the Tender Executive prepares the bid package from the standard template. The cleared specification is the one that continues. EMD opens after this package is generated.
                   </p>
@@ -4322,6 +4430,8 @@ export default function TenderDetailPage() {
                           {isEmdExempt ? 'Exempt / Not Applicable' : selectedTender.payment_status === 'Approved' ? 'Approved' : selectedTender.payment_status === 'Pending' ? 'Pending MIS Approval' : selectedTender.payment_status === 'Rejected' ? 'Changes Requested' : 'Pending Payment'}
                         </span>
                       </div>
+
+                      {renderCorrection('EMD')}
 
                       {/* Applicability Check: Toggle for Executive */}
                       <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginBottom: '16px', background: 'rgba(99, 102, 241, 0.05)', padding: '14px', borderRadius: '8px', border: '1px solid rgba(99, 102, 241, 0.2)' }}>
@@ -4784,7 +4894,7 @@ export default function TenderDetailPage() {
                   {isStep5Complete ? (
                     <div style={{ background: 'rgba(16, 185, 129, 0.08)', border: '1px solid rgba(16, 185, 129, 0.3)', padding: '10px 14px', borderRadius: '8px', fontSize: '12px', color: '#10b981', display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '18px' }}>
                       <CheckCircle2 size={16} />
-                      <span><strong>Dual Track Complete:</strong> Commercial quote price finalized and all folder documents verified. Step 6 (Final Submission) is now unlocked!</span>
+                      <span><strong>Dual Track Complete:</strong> Commercial quote price finalized and all folder documents verified. {hasOpenCorrections ? 'Step 6 (Final Submission) unlocks when the open corrections are finished.' : 'Step 6 (Final Submission) is now unlocked!'}</span>
                     </div>
                   ) : (
                     <div style={{ background: 'rgba(99, 102, 241, 0.05)', border: '1px solid rgba(99, 102, 241, 0.2)', padding: '10px 14px', borderRadius: '8px', fontSize: '12px', color: 'var(--primary-light, #a5b4fc)', display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '18px' }}>
@@ -4832,6 +4942,8 @@ export default function TenderDetailPage() {
                           </span>
                         </div>
                       </div>
+
+                      {renderCorrection('PRICING')}
 
                       {/* Track A Body */}
                       {(() => {
@@ -5206,6 +5318,8 @@ export default function TenderDetailPage() {
                         </span>
                       </div>
 
+                      {renderCorrection('DOC_CHECK')}
+
                       {/* Complete All-Path Document Manifest List */}
                       <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
                         <span style={{ fontSize: '10.5px', fontWeight: '700', color: 'var(--text-muted)', textTransform: 'uppercase' }}>
@@ -5404,7 +5518,14 @@ export default function TenderDetailPage() {
                     </span>
                   </div>
 
-                  {!canFinalSubmit && !isStep6Complete ? (
+                  {renderCorrection('SUBMISSION')}
+
+                  {hasOpenCorrections && !isStep6Complete ? (
+                    <div style={{ background: 'rgba(249, 115, 22, 0.06)', border: '1px solid rgba(249, 115, 22, 0.3)', padding: '12px 14px', borderRadius: '8px', fontSize: '12px', color: '#f97316', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                      <Lock size={14} style={{ flexShrink: 0 }} />
+                      <span><strong>Locked:</strong> {corrections?.submissionLock || 'Final submission is locked until every correction is finished.'}</span>
+                    </div>
+                  ) : !canFinalSubmit && !isStep6Complete ? (
                     <div style={{
                       background: 'rgba(239, 68, 68, 0.05)',
                       border: '1px solid rgba(239, 68, 68, 0.2)',
@@ -5521,6 +5642,7 @@ export default function TenderDetailPage() {
                         {isWon ? 'Won' : isLost ? 'Lost' : 'Pending Outcome'}
                       </span>
                     </div>
+                    {renderCorrection('OUTCOME')}
                     
                     {isWon && (
                       <div style={{
@@ -5783,7 +5905,8 @@ export default function TenderDetailPage() {
                       onChange={setProductRows}
                       showModel={true}
                       modelSuggestions={modelSuggestions}
-                      disabled={generatingBidDocs || savingProducts || productsLocked}
+                      disabled={generatingBidDocs || savingProducts || (productsLocked && !correctsBidDocs)}
+                      modelsOnly={correctsBidDocs}
                     />
                   </div>
 

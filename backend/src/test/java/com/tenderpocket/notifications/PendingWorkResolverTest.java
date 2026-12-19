@@ -220,4 +220,16 @@ class PendingWorkResolverTest {
         winLoss.setCurrentStage("WIN_LOSS_PENDING");
         assertTrue(keys(winLoss).isEmpty(), "Win/Loss recording is not mailed");
     }
+
+    @Test
+    void reopenedStepsWaitOnTheirOwnerAndHoldBackTheSubmission() {
+        Tender t = atDualTrack("T1", "executive");
+        t.setPricingStatus("Approved");
+        t.setMisFinalPrice(100.0);
+        t.setVerificationStatus("Approved");
+        t.setCurrentStage("SUBMISSION_READY");
+        assertEquals(List.of(SUBMIT), keys(t));
+        t.setCorrectionSteps("TECH_SPEC:CHECKING,EMD:CORRECTING,PRICING:RECHECK");
+        assertEquals(List.of(CHECK_CORRECTED_SPEC, CORRECT_STEP, CHECK_AGAIN_MIS), keys(t));
+    }
 }

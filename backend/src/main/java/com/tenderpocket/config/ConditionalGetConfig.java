@@ -26,7 +26,7 @@ public class ConditionalGetConfig {
 
     /** Tender list, one tender, its comments, executive stats, analytics, approval counts and list, users. */
     private static final Pattern REFRESHED_READS = Pattern.compile(
-            "^/api/(tenders(/stats|/[^/]+(/comments)?)?|analytics|approvals/(counts|pending)|auth/users)/?$");
+            "^/api/(tenders(/stats|/[^/]+(/comments|/corrections)?)?|analytics|approvals/(counts|pending)|auth/users)/?$");
 
     @Bean
     public FilterRegistrationBean<ShallowEtagHeaderFilter> conditionalGetFilter() {

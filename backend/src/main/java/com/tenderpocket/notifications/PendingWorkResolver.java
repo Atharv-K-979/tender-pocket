@@ -82,9 +82,11 @@ public final class PendingWorkResolver {
         if (t == null || isClosed(t)) return out;
         Map<TenderWorkflowStage, TenderApprovalRequest> approvals = pendingApprovals == null ? Map.of() : pendingApprovals;
         String stage = upper(t.getCurrentStage());
+        out.addAll(corrections(t));
+        boolean submissionLocked = !out.isEmpty();
 
         if (isSubmitted(t)) {
-            if (eq(t.getSubmissionStatus(), "Pending")) {
+            if (eq(t.getSubmissionStatus(), "Pending") && !submissionLocked) {
                 out.add(team(PendingActionKey.SUBMIT_CONFIRM, t, approvals));
             }
             return out;
@@ -173,13 +175,42 @@ public final class PendingWorkResolver {
             return out;
         }
 
-        // Step 6: executive files on the portal, MIS confirms.
+        // Step 6: executive files on the portal, MIS confirms. Locked while a step is being corrected.
+        if (submissionLocked) return out;
         if (eq(t.getSubmissionStatus(), "Pending") || "SUBMISSION_PENDING".equals(stage)) {
             out.add(team(PendingActionKey.SUBMIT_CONFIRM, t, approvals));
         } else {
             out.add(executive(PendingActionKey.SUBMIT, t));
         }
         return out;
+    }
+
+    /** Reopened steps, and finished steps to check again: "EMD:CORRECTING,PRICING:RECHECK". One line per kind of work. */
+    private static List<PendingWork> corrections(Tender t) {
+        if (isBlank(t.getCorrectionSteps())) return List.of();
+        Map<PendingActionKey, PendingWork> works = new java.util.LinkedHashMap<>();
+        for (String mark : t.getCorrectionSteps().split(",")) {
+            String[] parts = mark.split(":");
+            if (parts.length != 2) continue;
+            boolean executive = Set.of("TECH_SPEC", "BID_DOCS", "EMD").contains(parts[0]);
+            PendingActionKey key = switch (parts[1]) {
+                case "CORRECTING" -> executive ? PendingActionKey.CORRECT_STEP : PendingActionKey.CORRECT_STEP_MIS;
+                case "CHECKING" -> "TECH_SPEC".equals(parts[0]) ? PendingActionKey.CHECK_CORRECTED_SPEC : PendingActionKey.CHECK_CORRECTION;
+                default -> executive ? PendingActionKey.CHECK_AGAIN : PendingActionKey.CHECK_AGAIN_MIS;
+            };
+            String owner = switch (parts[0]) {
+                case "TECH_SPEC" -> "CHECKING".equals(parts[1]) ? t.getAssignedMisMemberSpec() : assignedExecutive(t);
+                case "EMD" -> "CHECKING".equals(parts[1])
+                        ? (isBlank(t.getAssignedMisMemberEmd()) ? t.getAssignedMisMember() : t.getAssignedMisMemberEmd()) : assignedExecutive(t);
+                case "BID_DOCS" -> assignedExecutive(t);
+                case "ASSIGNMENT" -> null;
+                case "DOC_CHECK" -> isBlank(t.getAssignedMisMemberDocs()) ? t.getAssignedMisMember() : t.getAssignedMisMemberDocs();
+                case "SUBMISSION", "OUTCOME" -> isBlank(t.getAssignedMisMemberSubmission()) ? t.getAssignedMisMember() : t.getAssignedMisMemberSubmission();
+                default -> t.getAssignedMisMember();
+            };
+            works.putIfAbsent(key, new PendingWork(key, java.util.Arrays.asList(owner)));
+        }
+        return new ArrayList<>(works.values());
     }
 
     private static PendingWork executive(PendingActionKey key, Tender t) {
