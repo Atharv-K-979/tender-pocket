@@ -383,8 +383,8 @@ export default function StatusDashboard({
         title: 'Skipped',
         group: 'OUTCOMES',
         count: count('STATUS_SKIPPED'),
-        trend: 'Cancelled',
-        subText: 'Cancel approved by MIS / Admin',
+        trend: 'No Further Work',
+        subText: 'Approved by MIS / Admin',
         icon: Ban,
         iconColor: '#94a3b8',
         bgColor: 'rgba(148, 163, 184, 0.14)'

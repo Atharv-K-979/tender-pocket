@@ -1,12 +1,12 @@
 /**
- * A cancelled tender is tagged "Skipped": no further work on it until Admin brings it back.
+ * A skipped tender is tagged "Skipped": no further work on it until Admin brings it back.
  * The backend refuses such changes itself; Next.js routes that write files before they reach the
  * backend check here first.
  */
 
 export const SKIPPED_STATUS = 'Skipped';
 
-export const SKIPPED_TENDER_ERROR = 'This tender is cancelled (tagged Skipped). Only Admin can bring it back before any further work.';
+export const SKIPPED_TENDER_ERROR = 'This tender is skipped. Only Admin can bring it back before any further work.';
 
 export function isSkippedTender(tender: { status?: unknown } | null | undefined): boolean {
   return String(tender?.status || '').trim().toLowerCase() === 'skipped';

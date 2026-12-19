@@ -44,7 +44,7 @@ export function resolveStatus(t: any, todayIST: string): string {
   if (!t) return 'New';
   const hasPassedDueDate = Boolean(t.due_date && typeof t.due_date === 'string' && t.due_date.trim() !== '' && t.due_date !== 'N/A' && t.due_date < todayIST);
 
-  // Cancelled on purpose: no due-date or lapse rule turns it into anything else.
+  // Skipped on purpose: no due-date or lapse rule turns it into anything else.
   if (t.status === 'Skipped') return 'Skipped';
   if (t.status === 'Awarded' || t.status === 'Won') return 'Won';
   if (t.status === 'Not Awarded' || t.status === 'Lost') return 'Lost';
@@ -255,15 +255,15 @@ export function resolveTenderStageDetails(tender: any, userRole?: string | null)
     };
   }
 
-  // Cancelled: tagged Skipped through a cancel request. Only Admin can bring it back.
+  // Tagged Skipped through a skip request. Only Admin can bring it back.
   if (tender.status === 'Skipped') {
     return {
       stageNumber: 0,
       stageKey: 'SKIPPED',
-      stageName: 'Tender Skipped (Cancelled)',
+      stageName: 'Tender Skipped',
       shortStage: 'Skipped',
       actionTitle: 'Tender Skipped',
-      actionDesc: 'This tender was cancelled and tagged Skipped. Its data is kept; only Admin can bring it back.',
+      actionDesc: 'This tender was skipped. Its data is kept; only Admin can bring it back.',
       statusColor: '#94a3b8',
       badgeBg: 'rgba(148, 163, 184, 0.14)',
       badgeBorder: 'rgba(148, 163, 184, 0.35)',

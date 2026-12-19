@@ -3381,7 +3381,7 @@ export default function Dashboard() {
                             </div>
                           </div>
 
-                          {/* Skipped (cancel approved by MIS Team / Admin) */}
+                          {/* Skipped (skip request approved by MIS Team / Admin) */}
                           <div className="card metric-card" onClick={() => handleMetricCardClick('Skipped')}>
                             <div className="metric-icon-box rejected">
                               <XCircle size={24} />
@@ -3389,7 +3389,7 @@ export default function Dashboard() {
                             <div className="metric-info">
                               <h3>Skipped</h3>
                               <div className="metric-number">{skippedTenders}</div>
-                              <div className="metric-trend">Cancelled tenders, kept for record</div>
+                              <div className="metric-trend">Skipped tenders, kept for record</div>
                             </div>
                           </div>
                         </section>

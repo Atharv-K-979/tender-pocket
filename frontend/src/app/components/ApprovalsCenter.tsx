@@ -121,7 +121,7 @@ const PENDING_STAGE_CONFIG: Record<string, { label: string; icon: React.ReactNod
   DOC_VERIFICATION:   { label: 'Folder Document Audit',    icon: <FileText size={14} /> },      // Step 5 Track B
   SUBMISSION_PENDING: { label: 'Portal Filing Audit',      icon: <Send size={14} /> },          // Step 6
   WIN_LOSS_PENDING:   { label: 'Outcome Evaluation',       icon: <Award size={14} /> },         // Step 7
-  CANCELLATION:       { label: 'Cancellation Requests',    icon: <Ban size={14} /> },           // Any step
+  CANCELLATION:       { label: 'Skip Requests',    icon: <Ban size={14} /> },           // Any step
 };
 
 const HISTORY_STAGE_CONFIG: Record<string, { label: string; icon: React.ReactNode }> = {
@@ -133,7 +133,7 @@ const HISTORY_STAGE_CONFIG: Record<string, { label: string; icon: React.ReactNod
   DOC_VERIFICATION:   { label: 'Folder Document Audit',    icon: <FileText size={14} /> },
   SUBMISSION_PENDING: { label: 'Portal Filing Audit',      icon: <Send size={14} /> },
   WIN_LOSS_PENDING:   { label: 'Outcome Evaluation',       icon: <Award size={14} /> },
-  CANCELLATION:       { label: 'Cancellation Requests',    icon: <Ban size={14} /> },
+  CANCELLATION:       { label: 'Skip Requests',    icon: <Ban size={14} /> },
 };
 
 const STAGE_CONFIG = PENDING_STAGE_CONFIG;
@@ -176,7 +176,7 @@ function getRoleStageCards(role: string): { key: string; label: string }[] {
       { key: 'DOC_VERIFICATION', label: 'Folder Document Audit' },
       { key: 'SUBMISSION_PENDING', label: 'Portal Filing Audit' },
       { key: 'WIN_LOSS_PENDING', label: 'Outcome Evaluation' },
-      { key: 'CANCELLATION', label: 'Cancellation Requests' },
+      { key: 'CANCELLATION', label: 'Skip Requests' },
     ];
   }
   // Admin & fallback: full chronological pipeline
@@ -189,7 +189,7 @@ function getRoleStageCards(role: string): { key: string; label: string }[] {
     { key: 'DOC_VERIFICATION', label: 'Folder Document Audit' },
     { key: 'SUBMISSION_PENDING', label: 'Portal Filing Audit' },
     { key: 'WIN_LOSS_PENDING', label: 'Outcome Evaluation' },
-    { key: 'CANCELLATION', label: 'Cancellation Requests' },
+    { key: 'CANCELLATION', label: 'Skip Requests' },
   ];
 }
 
@@ -294,7 +294,7 @@ function normalizeApproval(a: any): ApprovalSummary {
 
 export default function ApprovalsCenter({ currentUser, fetchWithAuth, onCountsChange, showToast }: Props) {
   const [approvals, setApprovals] = useState<ApprovalSummary[]>([]);
-  // Requests to cancel a tender (queue CANCELLATION): shown first, above the approval requests.
+  // Requests to skip a tender (queue CANCELLATION): shown first, above the approval requests.
   const [cancelItems, setCancelItems] = useState<CancelRequestItem[]>([]);
   const [counts, setCounts] = useState<ApprovalCounts>({});
   const [pendingStageCounts, setPendingStageCounts] = useState<ApprovalCounts>({});
@@ -405,12 +405,12 @@ export default function ApprovalsCenter({ currentUser, fetchWithAuth, onCountsCh
     }
   }, [adminTab, isAdmin, search, selectedTeam, selectedRole]);
 
-  // Cancel requests for the list: in "All" and in their own queue, only for MIS Team and Admin.
+  // Skip requests for the list: in "All" and in their own queue, only for MIS Team and Admin.
   const loadCancellations = useCallback(async (
     stage: string, searchTerm: string, tab: 'PENDING' | 'HISTORY', histFilter: string, team: string, requester: string
   ): Promise<CancelRequestItem[]> => {
     if (!seesCancellations || (stage !== 'ALL' && stage !== 'CANCELLATION')) return [];
-    // Cancel requests go to MIS Team / Admin, and have no "changes requested" outcome.
+    // Skip requests go to MIS Team / Admin, and have no "changes requested" outcome.
     if (team !== 'ALL' && team !== 'misteam') return [];
     let status = 'PENDING';
     if (isAdmin && tab === 'HISTORY') {

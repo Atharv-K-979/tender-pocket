@@ -358,7 +358,7 @@ export default function TenderDetailPage() {
   });
 
   const [toast, setToast] = useState<Toast>({ message: '', type: 'success', show: false });
-  // Bumped when the cancel banner or the Cancel Tender card changed the cancel state, so both reload it.
+  // Bumped when the skip banner or the Skip Tender card changed the skip state, so both reload it.
   const [cancelPanelKey, setCancelPanelKey] = useState(0);
 
   const localEditsRef = useRef<any>({});
@@ -1798,7 +1798,7 @@ export default function TenderDetailPage() {
   ) : false;
 
   const areDocsGenerated = selectedTender ? (isOutcomeState || areBidDocsGenerated(selectedTender)) : false;
-  // Cancelled (tagged Skipped): the tender is view only until Admin brings it back.
+  // Tagged Skipped: the tender is view only until Admin brings it back.
   const isSkippedTender = selectedTender?.status === 'Skipped';
 
   // Every generated bid package and specification sheet is kept: the current one plus earlier versions.
@@ -2000,7 +2000,7 @@ export default function TenderDetailPage() {
           /* Dynamic Content Stack */
           <div style={{ display: 'flex', flexDirection: 'column', gap: '28px' }}>
 
-            {/* Skipped banner / cancel request waiting (the Cancel Tender button is at the bottom of the page) */}
+            {/* Skipped banner / skip request waiting (the Skip Tender button is at the bottom of the page) */}
             <TenderCancelPanel
               tenderId={String(selectedTender.id)}
               tenderStatus={selectedTender.status}
@@ -5625,7 +5625,7 @@ export default function TenderDetailPage() {
               })()}
             </div>
             </fieldset>
-            {/* Cancel Tender, at the very bottom: any login can ask; MIS Team or Admin cancel at once */}
+            {/* Skip Tender, at the very bottom: any login can ask; MIS Team or Admin skip at once */}
             <TenderCancelPanel
               tenderId={String(selectedTender.id)}
               tenderStatus={selectedTender.status}

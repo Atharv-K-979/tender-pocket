@@ -1549,7 +1549,7 @@ h1, h2, h3, h4, h5, h6 {
 }
 
 
-/* Skipped: tender cancelled through a cancel request (kept for record) */
+/* Skipped: tender skipped through a skip request (kept for record) */
 .tender-status-badge.skipped,
 .status-badge.Skipped {
   background-color: #f1f5f9;

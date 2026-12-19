@@ -4,8 +4,8 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { Ban, Undo2, CheckCircle2, XCircle, Loader2 } from 'lucide-react';
 
 /**
- * Cancel a tender from any step. Any team asks with a reason; MIS Team or Admin approves or rejects
- * (one approval is enough). When MIS Team or Admin cancels, the tender is skipped at once. A skipped
+ * Skip a tender from any step. Any team asks with a reason; MIS Team or Admin approves or rejects
+ * (one approval is enough). When MIS Team or Admin asks, the tender is skipped at once. A skipped
  * tender keeps all its data; only Admin can bring it back.
  */
 
@@ -45,8 +45,8 @@ interface Props {
   /** Called after the tender changed (skipped, restored): the page reloads the tender. */
   onTenderChanged: () => void;
   /**
-   * status: the Skipped and "cancel requested" banners (top of the page).
-   * action: the Cancel Tender button and its reason form (bottom of the tender page).
+   * status: the Skipped and "skip requested" banners (top of the page).
+   * action: the Skip Tender button and its reason form (bottom of the tender page).
    */
   placement: 'status' | 'action';
   /** Changes whenever either placement changed the cancel state, so both read it again. */
@@ -122,12 +122,12 @@ export default function TenderCancelPanel({ tenderId, tenderStatus, currentUsern
   const submitCancel = () => {
     const text = reason.trim();
     if (!text) {
-      showToast('Please write the reason for cancelling this tender.', 'error');
+      showToast('Please write the reason for skipping this tender.', 'error');
       return;
     }
     const question = state.cancelsDirectly
-      ? 'Cancel this tender now? It will be tagged Skipped and no further work can be done on it.'
-      : 'Send this cancel request to MIS Team and Admin for approval?';
+      ? 'Skip this tender now? No further work can be done on it.'
+      : 'Send this skip request to MIS Team and Admin for approval?';
     if (!window.confirm(question)) return;
     post(`/api/tenders/${encodeURIComponent(tenderId)}/cancel-request`, { reason: text }, data => {
       showToast(data.message || 'Done.', 'success');
@@ -141,12 +141,12 @@ export default function TenderCancelPanel({ tenderId, tenderStatus, currentUsern
     if (!state.pending) return;
     const comment = reviewComment.trim();
     if (decision === 'REJECT' && !comment) {
-      showToast('Please write why the cancel request is rejected.', 'error');
+      showToast('Please write why the skip request is rejected.', 'error');
       return;
     }
     const question = decision === 'APPROVE'
-      ? 'Approve this cancel request? The tender will be tagged Skipped and no further work can be done on it.'
-      : 'Reject this cancel request? The tender continues as before.';
+      ? 'Approve this skip request? The tender will be tagged Skipped and no further work can be done on it.'
+      : 'Reject this skip request? The tender continues as before.';
     if (!window.confirm(question)) return;
     post(`/api/tenders/cancel-requests/${state.pending.id}/review`, { decision, comment }, data => {
       showToast(data.message || 'Done.', 'success');
@@ -156,9 +156,9 @@ export default function TenderCancelPanel({ tenderId, tenderStatus, currentUsern
   };
 
   const withdraw = () => {
-    if (!state.pending || !window.confirm('Withdraw your cancel request?')) return;
+    if (!state.pending || !window.confirm('Withdraw your skip request?')) return;
     post(`/api/tenders/cancel-requests/${state.pending.id}/withdraw`, null, data => {
-      showToast(data.message || 'Cancel request withdrawn.', 'success');
+      showToast(data.message || 'Skip request withdrawn.', 'success');
     });
   };
 
@@ -203,12 +203,12 @@ export default function TenderCancelPanel({ tenderId, tenderStatus, currentUsern
     return (
       <div style={{ ...box, borderColor: 'rgba(148, 163, 184, 0.5)', background: 'rgba(148, 163, 184, 0.08)' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontWeight: 800, fontSize: '14px', color: 'var(--text-primary)' }}>
-          <Ban size={18} style={{ color: '#94a3b8' }} /> This tender is Skipped (cancelled)
+          <Ban size={18} style={{ color: '#94a3b8' }} /> This tender is Skipped
         </div>
         {approvedSkip && (
           <div style={{ fontSize: '12.5px', color: 'var(--text-secondary)', lineHeight: 1.6 }}>
             <div>
-              Cancel asked by <strong>{approvedSkip.requestedBy}</strong>{approvedSkip.requestedRole ? ` (${approvedSkip.requestedRole})` : ''}
+              Skip asked by <strong>{approvedSkip.requestedBy}</strong>{approvedSkip.requestedRole ? ` (${approvedSkip.requestedRole})` : ''}
               {approvedSkip.requestedAt ? ` on ${formatWhen(approvedSkip.requestedAt)}` : ''}
               {approvedSkip.stageAtRequest ? `, at step ${approvedSkip.stageAtRequest.replace(/_/g, ' ').toLowerCase()}` : ''}.
             </div>
@@ -234,14 +234,14 @@ export default function TenderCancelPanel({ tenderId, tenderStatus, currentUsern
     );
   }
 
-  // 2. A cancel request is waiting
+  // 2. A skip request is waiting
   if (state.pending) {
     if (placement !== 'status') return null;
     const p = state.pending;
     return (
       <div style={{ ...box, borderColor: 'rgba(245, 158, 11, 0.45)', background: 'rgba(245, 158, 11, 0.06)' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontWeight: 800, fontSize: '14px', color: '#f59e0b' }}>
-          <Ban size={18} /> Cancel requested, waiting for MIS Team or Admin
+          <Ban size={18} /> Skip requested, waiting for MIS Team or Admin
         </div>
         <div style={{ fontSize: '12.5px', color: 'var(--text-secondary)', lineHeight: 1.6 }}>
           <div>
@@ -278,18 +278,18 @@ export default function TenderCancelPanel({ tenderId, tenderStatus, currentUsern
     );
   }
 
-  // 3. Nothing waiting: the cancel button (and the last rejection, for the person who asked)
+  // 3. Nothing waiting: the skip button (and the last rejection, for the person who asked)
   if (placement !== 'action') return null;
   if (!state.canRequest && !showRejected) return null;
   return (
     // Space below so the floating session badge (bottom left) never covers the button.
     <div style={{ ...box, padding: '20px', gap: '12px', marginBottom: '64px' }}>
       <h3 style={{ margin: 0, fontSize: '14px', fontWeight: 700, color: 'var(--text-primary)', display: 'flex', alignItems: 'center', gap: '8px' }}>
-        <Ban size={15} style={{ color: '#ef4444' }} /> Cancel Tender
+        <Ban size={15} style={{ color: '#ef4444' }} /> Skip Tender
       </h3>
       {showRejected && lastClosed && (
         <div style={{ fontSize: '12.5px', color: 'var(--text-secondary)', lineHeight: 1.5 }}>
-          Your cancel request was rejected by <strong>{lastClosed.reviewedBy}</strong>
+          Your skip request was rejected by <strong>{lastClosed.reviewedBy}</strong>
           {lastClosed.reviewedAt ? ` on ${formatWhen(lastClosed.reviewedAt)}` : ''}
           {lastClosed.reviewComment ? `: ${lastClosed.reviewComment}` : '.'}
         </div>
@@ -298,22 +298,22 @@ export default function TenderCancelPanel({ tenderId, tenderStatus, currentUsern
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px', flexWrap: 'wrap' }}>
           <span style={{ fontSize: '12.5px', color: 'var(--text-secondary)', lineHeight: 1.5 }}>
             {state.cancelsDirectly
-              ? 'Cancel this tender at any step. It is tagged Skipped at once; nothing is deleted.'
-              : 'Cancel this tender at any step. MIS Team or Admin approves the request; nothing is deleted.'}
+              ? 'Skip this tender at any step. It is tagged Skipped at once; nothing is deleted.'
+              : 'Skip this tender at any step. MIS Team or Admin approves the request; nothing is deleted.'}
           </span>
           <button className="btn btn-secondary" style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: '6px', color: '#ef4444', borderColor: 'rgba(239, 68, 68, 0.4)' }} onClick={() => setFormOpen(true)}>
-            <Ban size={14} /> Cancel Tender
+            <Ban size={14} /> Skip Tender
           </button>
         </div>
       )}
       {state.canRequest && formOpen && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-          <label style={{ fontSize: '12px', fontWeight: 700, color: 'var(--text-primary)' }}>Why should this tender be cancelled?</label>
+          <label style={{ fontSize: '12px', fontWeight: 700, color: 'var(--text-primary)' }}>Why should this tender be skipped?</label>
           <textarea value={reason} onChange={e => setReason(e.target.value)} maxLength={1000} placeholder="Reason (required)" style={textArea} autoFocus />
           <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
             <button className="btn btn-primary" style={{ display: 'flex', alignItems: 'center', gap: '6px', background: '#ef4444', borderColor: '#ef4444' }} disabled={busy} onClick={submitCancel}>
               {busy ? <Loader2 size={14} className="animate-spin" /> : <Ban size={14} />}
-              {state.cancelsDirectly ? 'Cancel Tender Now' : 'Send Cancel Request'}
+              {state.cancelsDirectly ? 'Skip Tender Now' : 'Send Skip Request'}
             </button>
             <button className="btn btn-secondary" disabled={busy} onClick={() => { setFormOpen(false); setReason(''); }}>
               Keep Tender

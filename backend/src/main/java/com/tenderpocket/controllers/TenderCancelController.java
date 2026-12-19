@@ -66,8 +66,8 @@ public class TenderCancelController {
             return ResponseEntity.ok(Map.of(
                     "success", true,
                     "skipped", skipped,
-                    "message", skipped ? "The tender is cancelled and tagged Skipped."
-                            : "Cancel request sent to MIS Team and Admin for approval."));
+                    "message", skipped ? "The tender is tagged Skipped."
+                            : "Skip request sent to MIS Team and Admin for approval."));
         } catch (CancelException e) {
             return error(e);
         }
@@ -99,7 +99,7 @@ public class TenderCancelController {
         if (role.isEmpty()) return WorkflowPermissions.denied();
         try {
             cancelService.withdraw(requestId, role, WorkflowPermissions.username());
-            return ResponseEntity.ok(Map.of("success", true, "message", "Cancel request withdrawn."));
+            return ResponseEntity.ok(Map.of("success", true, "message", "Skip request withdrawn."));
         } catch (CancelException e) {
             return error(e);
         }

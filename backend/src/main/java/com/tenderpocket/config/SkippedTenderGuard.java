@@ -16,7 +16,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * A skipped (cancelled) tender is closed: every change to it is refused until Admin brings it back.
+ * A skipped tender is closed: every change to it is refused until Admin brings it back.
  * Reading it, commenting on it, its cancel requests, deleting it and Admin's restore stay open.
  */
 @Component
@@ -68,7 +68,7 @@ public class SkippedTenderGuard implements HandlerInterceptor {
         response.getWriter().write(mapper.writeValueAsString(Map.of(
                 "success", false,
                 "skipped", true,
-                "error", "This tender is cancelled (tagged Skipped). Only Admin can bring it back before any further work.")));
+                "error", "This tender is skipped. Only Admin can bring it back before any further work.")));
         return false;
     }
 }

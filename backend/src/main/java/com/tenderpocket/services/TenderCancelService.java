@@ -26,8 +26,8 @@ import java.util.Locale;
 import java.util.Set;
 
 /**
- * Cancelling a tender. Any team asks with a reason; MIS Team or Admin approves (one approval is enough) or
- * rejects. When MIS Team or Admin cancels a tender themselves it is skipped at once. A skipped tender keeps
+ * Skipping a tender. Any team asks with a reason; MIS Team or Admin approves (one approval is enough) or
+ * rejects. When MIS Team or Admin skips a tender themselves it is skipped at once. A skipped tender keeps
  * all its data and gets the status "Skipped"; only Admin can bring it back.
  */
 @Service
@@ -36,7 +36,7 @@ public class TenderCancelService {
     public static final String SKIPPED = "Skipped";
     private static final int MAX_TEXT = 1000;
 
-    /** Stored statuses after which there is nothing left to cancel. */
+    /** Stored statuses after which there is nothing left to skip. */
     private static final Set<String> FINISHED_STATUSES = Set.of(
             "skipped", "won", "lost", "awarded", "not awarded", "submitted", "filed",
             "not participating", "non_participating", "missed opportunity");
@@ -71,7 +71,7 @@ public class TenderCancelService {
         return "MIS Team".equals(canonical) || "Admin".equals(canonical);
     }
 
-    /** Why this tender cannot be cancelled now, or null when it can. */
+    /** Why this tender cannot be skipped now, or null when it can. */
     public static String whyNotCancellable(Tender t) {
         if (t == null) return "Tender not found.";
         if (isSkipped(t)) return "This tender is already skipped.";
@@ -79,12 +79,12 @@ public class TenderCancelService {
         String stage = t.getCurrentStage() == null ? "" : t.getCurrentStage().trim().toUpperCase(Locale.ROOT);
         if (FINISHED_STATUSES.contains(status) || FINISHED_STAGES.contains(stage)
                 || "Approved".equalsIgnoreCase(t.getSubmissionStatus())) {
-            return "This tender is already submitted or closed, so it can no longer be cancelled.";
+            return "This tender is already submitted or closed, so it can no longer be skipped.";
         }
         return null;
     }
 
-    /** Whether this user may ask to cancel this tender: executives only for their own tenders. */
+    /** Whether this user may ask to skip this tender: executives only for their own tenders. */
     public static boolean mayRequest(Tender t, String role, String username) {
         String canonical = WorkflowPermissions.canonicalRole(role);
         if (canonical.isEmpty()) return false;
@@ -98,15 +98,15 @@ public class TenderCancelService {
     @Transactional
     public TenderCancelRequest request(String tenderId, String reason, String role, String username) {
         String text = clean(reason);
-        if (text.isEmpty()) throw new CancelException(400, "Please give a reason for cancelling this tender.");
+        if (text.isEmpty()) throw new CancelException(400, "Please give a reason for skipping this tender.");
         Tender tender = lockTender(tenderId);
         if (!mayRequest(tender, role, username)) {
-            throw new CancelException(403, "Only the executive assigned to this tender can ask to cancel it.");
+            throw new CancelException(403, "Only the executive assigned to this tender can ask to skip it.");
         }
         String why = whyNotCancellable(tender);
         if (why != null) throw new CancelException(409, why);
         if (cancelRepository.findFirstByTenderIdAndStatusOrderByRequestedAtDesc(tenderId, TenderCancelRequest.PENDING).isPresent()) {
-            throw new CancelException(409, "A cancel request for this tender is already waiting for MIS Team or Admin.");
+            throw new CancelException(409, "A skip request for this tender is already waiting for MIS Team or Admin.");
         }
 
         TenderCancelRequest req = new TenderCancelRequest();
@@ -118,44 +118,44 @@ public class TenderCancelService {
         req.setStageAtRequest(tender.getCurrentStage());
 
         if (isApprover(role)) {
-            // MIS Team and Admin approve cancel requests, so their own cancel needs no one else.
-            skip(tender, req, role, username, "Cancelled directly by " + WorkflowPermissions.canonicalRole(role) + ".");
-            log(username, role, "Skipped Tender", tenderId, "Cancelled the tender; it is now tagged Skipped. Reason: " + text);
+            // MIS Team and Admin approve skip requests, so their own skip needs no one else.
+            skip(tender, req, role, username, "Skipped directly by " + WorkflowPermissions.canonicalRole(role) + ".");
+            log(username, role, "Skipped Tender", tenderId, "The tender is now tagged Skipped. Reason: " + text);
         } else {
             req = cancelRepository.save(req);
-            log(username, role, "Requested Tender Cancel", tenderId, "Asked MIS Team / Admin to cancel this tender. Reason: " + text);
+            log(username, role, "Requested Tender Skip", tenderId, "Asked MIS Team / Admin to skip this tender. Reason: " + text);
         }
         return req;
     }
 
     @Transactional
     public TenderCancelRequest review(Long requestId, boolean approve, String comment, String role, String username) {
-        if (!isApprover(role)) throw new CancelException(403, "Only MIS Team or Admin can approve or reject a cancel request.");
+        if (!isApprover(role)) throw new CancelException(403, "Only MIS Team or Admin can approve or reject a skip request.");
         TenderCancelRequest req = entityManager.find(TenderCancelRequest.class, requestId);
-        if (req == null) throw new CancelException(404, "Cancel request not found.");
+        if (req == null) throw new CancelException(404, "Skip request not found.");
         Tender tender = lockTender(req.getTenderId());
         entityManager.refresh(req, LockModeType.PESSIMISTIC_WRITE);
         if (!TenderCancelRequest.PENDING.equals(req.getStatus())) {
-            throw new CancelException(409, "This cancel request was already handled (" + req.getStatus().toLowerCase(Locale.ROOT) + ").");
+            throw new CancelException(409, "This skip request was already handled (" + req.getStatus().toLowerCase(Locale.ROOT) + ").");
         }
         String text = clean(comment);
         if (approve) {
             String why = whyNotCancellable(tender);
             if (why != null) throw new CancelException(409, why + " Reject the request instead.");
             skip(tender, req, role, username, text.isEmpty() ? null : text);
-            log(username, role, "Approved Tender Cancel", tender.getId(),
-                    "Approved the cancel request from " + req.getRequestedBy() + "; the tender is now tagged Skipped."
+            log(username, role, "Approved Tender Skip", tender.getId(),
+                    "Approved the skip request from " + req.getRequestedBy() + "; the tender is now tagged Skipped."
                             + (text.isEmpty() ? "" : " Comment: " + text));
         } else {
-            if (text.isEmpty()) throw new CancelException(400, "Please write why the cancel request is rejected.");
+            if (text.isEmpty()) throw new CancelException(400, "Please write why the skip request is rejected.");
             req.setStatus(TenderCancelRequest.REJECTED);
             req.setReviewedBy(username);
             req.setReviewedRole(WorkflowPermissions.canonicalRole(role));
             req.setReviewComment(text);
             req.setReviewedAt(LocalDateTime.now());
             cancelRepository.save(req);
-            log(username, role, "Rejected Tender Cancel", tender.getId(),
-                    "Rejected the cancel request from " + req.getRequestedBy() + ". Comment: " + text);
+            log(username, role, "Rejected Tender Skip", tender.getId(),
+                    "Rejected the skip request from " + req.getRequestedBy() + ". Comment: " + text);
         }
         return req;
     }
@@ -163,17 +163,17 @@ public class TenderCancelService {
     @Transactional
     public TenderCancelRequest withdraw(Long requestId, String role, String username) {
         TenderCancelRequest req = entityManager.find(TenderCancelRequest.class, requestId, LockModeType.PESSIMISTIC_WRITE);
-        if (req == null) throw new CancelException(404, "Cancel request not found.");
+        if (req == null) throw new CancelException(404, "Skip request not found.");
         if (username == null || !username.equalsIgnoreCase(req.getRequestedBy())) {
-            throw new CancelException(403, "Only the person who asked can withdraw this cancel request.");
+            throw new CancelException(403, "Only the person who asked can withdraw this skip request.");
         }
         if (!TenderCancelRequest.PENDING.equals(req.getStatus())) {
-            throw new CancelException(409, "This cancel request was already handled (" + req.getStatus().toLowerCase(Locale.ROOT) + ").");
+            throw new CancelException(409, "This skip request was already handled (" + req.getStatus().toLowerCase(Locale.ROOT) + ").");
         }
         req.setStatus(TenderCancelRequest.WITHDRAWN);
         req.setReviewedAt(LocalDateTime.now());
         cancelRepository.save(req);
-        log(username, role, "Withdrew Tender Cancel", req.getTenderId(), "Withdrew the request to cancel this tender.");
+        log(username, role, "Withdrew Tender Skip", req.getTenderId(), "Withdrew the request to skip this tender.");
         return req;
     }
 

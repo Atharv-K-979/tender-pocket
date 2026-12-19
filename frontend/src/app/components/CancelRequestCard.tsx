@@ -4,8 +4,8 @@ import React, { useState } from 'react';
 import { Ban, CheckCircle2, XCircle, ChevronRight, Clock, Undo2, RotateCcw } from 'lucide-react';
 
 /**
- * One request to cancel a tender, shown in the Approvals Center like the other approval requests
- * (queue "Cancellation Requests"). MIS Team or Admin approve it (the tender is tagged Skipped,
+ * One request to skip a tender, shown in the Approvals Center like the other approval requests
+ * (queue "Skip Requests"). MIS Team or Admin approve it (the tender is tagged Skipped,
  * nothing is deleted) or reject it with a comment (the work continues).
  */
 
@@ -81,12 +81,12 @@ export default function CancelRequestCard({ item, fetchWithAuth, showToast, onCh
   const review = async (decision: 'APPROVE' | 'REJECT') => {
     const text = comment.trim();
     if (decision === 'REJECT' && !text) {
-      showToast('Please write why the cancel request is rejected.', 'error');
+      showToast('Please write why the skip request is rejected.', 'error');
       return;
     }
     const question = decision === 'APPROVE'
-      ? `Approve cancelling tender ${item.tenderId}? It will be tagged Skipped and no further work can be done on it.`
-      : `Reject cancelling tender ${item.tenderId}? The tender continues as before.`;
+      ? `Approve skipping tender ${item.tenderId}? It will be tagged Skipped and no further work can be done on it.`
+      : `Reject skipping tender ${item.tenderId}? The tender continues as before.`;
     if (!window.confirm(question)) return;
     setBusy(true);
     try {
@@ -97,7 +97,7 @@ export default function CancelRequestCard({ item, fetchWithAuth, showToast, onCh
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.success) {
-        showToast(data.error || 'The cancel request could not be updated.', 'error');
+        showToast(data.error || 'The skip request could not be updated.', 'error');
       } else {
         showToast(data.message || 'Done.', 'success');
         setComment('');
@@ -131,7 +131,7 @@ export default function CancelRequestCard({ item, fetchWithAuth, showToast, onCh
               background: 'rgba(239, 68, 68, 0.10)', border: '1px solid rgba(239, 68, 68, 0.28)',
               padding: '2px 8px', borderRadius: '4px', display: 'inline-flex', alignItems: 'center', gap: '4px'
             }}>
-              <Ban size={12} /> Cancellation Request
+              <Ban size={12} /> Skip Request
             </span>
           </div>
           <div style={{ fontSize: '15px', fontWeight: '700', color: 'var(--text-primary)', marginTop: '6px' }}>
@@ -160,7 +160,7 @@ export default function CancelRequestCard({ item, fetchWithAuth, showToast, onCh
         padding: '10px 14px', display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: '10px', fontSize: '12px'
       }}>
         <div style={{ gridColumn: '1 / -1' }}>
-          <div style={{ color: 'var(--text-muted)', fontSize: '11px', marginBottom: '2px' }}>Reason for cancelling</div>
+          <div style={{ color: 'var(--text-muted)', fontSize: '11px', marginBottom: '2px' }}>Reason for skipping</div>
           <div style={{ color: 'var(--text-primary)', fontWeight: 600, whiteSpace: 'pre-wrap' }}>{item.reason || '—'}</div>
         </div>
         <div>
