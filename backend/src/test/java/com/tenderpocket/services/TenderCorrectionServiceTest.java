@@ -77,6 +77,7 @@ class TenderCorrectionServiceTest {
         ReflectionTestUtils.setField(service, "tenderRepository", tenders);
         ReflectionTestUtils.setField(service, "correctionRepository", correctionRepo);
         ReflectionTestUtils.setField(service, "recheckRepository", recheckRepo);
+        ReflectionTestUtils.setField(service, "corrigendumRepository", mock(TenderCorrigendumRepository.class));
         ReflectionTestUtils.setField(service, "workflowStateRepository", mock(TenderWorkflowStateRepository.class));
         ReflectionTestUtils.setField(service, "productService", products);
         ReflectionTestUtils.setField(service, "userRepository", users);

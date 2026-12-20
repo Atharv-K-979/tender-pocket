@@ -8,11 +8,13 @@ import com.tenderpocket.models.ActivityLog;
 import com.tenderpocket.models.StatusHistory;
 import com.tenderpocket.models.Tender;
 import com.tenderpocket.models.TenderCorrection;
+import com.tenderpocket.models.TenderCorrigendum;
 import com.tenderpocket.models.TenderRecheck;
 import com.tenderpocket.models.TenderWorkflowState;
 import com.tenderpocket.repositories.ActivityLogRepository;
 import com.tenderpocket.repositories.StatusHistoryRepository;
 import com.tenderpocket.repositories.TenderCorrectionRepository;
+import com.tenderpocket.repositories.TenderCorrigendumRepository;
 import com.tenderpocket.repositories.TenderRecheckRepository;
 import com.tenderpocket.repositories.TenderRepository;
 import com.tenderpocket.repositories.TenderWorkflowStateRepository;
@@ -40,6 +42,9 @@ import java.util.stream.Collectors;
  * are written to the tender only when the correction is done (after the step's usual checker approved it,
  * where it has one). Finished steps that used those values then wait for "Still correct" or their own
  * correction, and final submission stays locked until nothing is open.
+ *
+ * After a corrigendum the whole tender can be reopened from step 1 (see TenderCorrigendumService): every
+ * finished step is then checked again the same way, one after the other.
  */
 @Service
 public class TenderCorrectionService {
@@ -64,6 +69,7 @@ public class TenderCorrectionService {
     @Autowired private TenderRepository tenderRepository;
     @Autowired private TenderCorrectionRepository correctionRepository;
     @Autowired private TenderRecheckRepository recheckRepository;
+    @Autowired private TenderCorrigendumRepository corrigendumRepository;
     @Autowired private TenderWorkflowStateRepository workflowStateRepository;
     @Autowired private TenderProductService productService;
     @Autowired private UserRepository userRepository;
@@ -79,10 +85,14 @@ public class TenderCorrectionService {
     public String submissionLock(String tenderId) {
         List<TenderCorrection> active = correctionRepository.findByTenderIdAndStatusIn(tenderId, ACTIVE);
         List<TenderRecheck> rechecks = recheckRepository.findByTenderIdAndStatusOrderByIdAsc(tenderId, TenderRecheck.OPEN);
-        return lockText(active, rechecks);
+        return lockText(corrigendumRepository.existsByTenderIdAndStatus(tenderId, TenderCorrigendum.WAITING), active, rechecks);
     }
 
-    private static String lockText(List<TenderCorrection> active, List<TenderRecheck> rechecks) {
+    private static String lockText(boolean corrigendumWaiting, List<TenderCorrection> active, List<TenderRecheck> rechecks) {
+        if (corrigendumWaiting) {
+            return "Final submission is locked: a corrigendum arrived. MIS Team or Admin must first choose "
+                    + "\"Reopen from step 1\" or \"Continue without change\".";
+        }
         if (active.isEmpty() && rechecks.isEmpty()) return null;
         Set<String> correcting = new TreeSet<>(Comparator.comparing(TenderCorrectionService::order));
         active.forEach(c -> correcting.add(c.getStep()));
@@ -144,18 +154,20 @@ public class TenderCorrectionService {
         List<TenderCorrection> active = all.stream().filter(TenderCorrection::isActive).toList();
         List<TenderRecheck> openRechecks = rechecks.stream().filter(r -> TenderRecheck.OPEN.equals(r.getStatus())).toList();
         Map<Long, TenderCorrection> byId = all.stream().collect(Collectors.toMap(TenderCorrection::getId, c -> c));
+        List<TenderCorrigendum> corrigenda = corrigendumRepository.findByTenderIdOrderByPublishedAtDescIdDesc(tenderId);
         Instant now = Instant.now();
 
         List<Map<String, Object>> steps = new ArrayList<>();
         for (CorrectionStep step : visible) {
             TenderCorrection correction = active.stream().filter(c -> step.name().equals(c.getStep())).findFirst().orElse(null);
             List<TenderRecheck> due = openRechecks.stream().filter(r -> step.name().equals(r.getStep())).toList();
+            CorrectionStep earlier = waitsFor(step, active, openRechecks);
             Map<String, Object> item = new LinkedHashMap<>();
             item.put("step", step.name());
             item.put("label", step.getLabel());
             item.put("circle", step.getCircle());
             item.put("finished", CorrectionRules.isFinished(t, step));
-            item.put("state", stateOf(correction, !due.isEmpty()));
+            item.put("state", stateOf(correction, !due.isEmpty(), earlier != null));
             item.put("canReopen", correction == null && due.isEmpty()
                     && CorrectionRules.whyNotReopenable(t, step, now) == null
                     && CorrectionRules.whyMayNotReopen(t, step, role, username) == null);
@@ -178,11 +190,15 @@ public class TenderCorrectionService {
                 r.put("ids", due.stream().map(TenderRecheck::getId).toList());
                 r.put("because", due.stream().map(x -> byId.get(x.getCorrectionId())).filter(Objects::nonNull)
                         .map(c -> describe(c, List.of(), role)).toList());
+                Set<Long> reopenedBy = due.stream().map(TenderRecheck::getCorrigendumId).filter(Objects::nonNull).collect(Collectors.toSet());
+                r.put("corrigenda", corrigenda.stream().filter(x -> reopenedBy.contains(x.getDecisionId()))
+                        .map(TenderCorrigendumService::describe).toList());
+                r.put("waitsFor", earlier == null ? null : earlier.getLabel());
                 boolean owner = CorrectionRules.mayCorrect(t, step, role, username);
                 boolean othersOpen = step == CorrectionStep.SUBMISSION && othersOpen(active, openRechecks);
-                r.put("canConfirm", owner && correction == null && !othersOpen);
+                r.put("canConfirm", owner && correction == null && !othersOpen && earlier == null);
                 r.put("waitsForOthers", othersOpen);
-                r.put("canUpdate", owner && correction == null && step != CorrectionStep.SUBMISSION
+                r.put("canUpdate", owner && correction == null && earlier == null && step != CorrectionStep.SUBMISSION
                         && CorrectionRules.whyNotReopenable(t, step, now) == null);
                 item.put("recheck", r);
             }
@@ -190,7 +206,8 @@ public class TenderCorrectionService {
         }
 
         Set<String> visibleNames = visible.stream().map(Enum::name).collect(Collectors.toSet());
-        Map<Long, List<TenderRecheck>> recheckOf = rechecks.stream().collect(Collectors.groupingBy(TenderRecheck::getCorrectionId));
+        Map<Long, List<TenderRecheck>> recheckOf = rechecks.stream().filter(r -> r.getCorrectionId() != null)
+                .collect(Collectors.groupingBy(TenderRecheck::getCorrectionId));
         List<Map<String, Object>> history = all.stream().filter(c -> visibleNames.contains(c.getStep()))
                 .map(c -> describe(c, recheckOf.getOrDefault(c.getId(), List.of()), role)).toList();
 
@@ -201,7 +218,8 @@ public class TenderCorrectionService {
         out.put("history", history);
         out.put("dueAt", dueAt == null ? null : dueAt.toString());
         out.put("filed", CorrectionRules.isFiled(t));
-        out.put("submissionLock", visible.isEmpty() ? null : lockText(active, openRechecks));
+        out.put("submissionLock", visible.isEmpty() ? null
+                : lockText(corrigenda.stream().anyMatch(TenderCorrigendum::isWaiting), active, openRechecks));
         return out;
     }
 
@@ -216,15 +234,18 @@ public class TenderCorrectionService {
         if (text.isEmpty()) throw new CorrectionException(400, "Please write in one line why this step is reopened.");
 
         // The owner of a step that has to be checked again may always correct it, also after filing.
-        boolean answersRecheck = recheckRepository.findByTenderIdAndStatusOrderByIdAsc(tenderId, TenderRecheck.OPEN).stream()
+        List<TenderCorrection> active = correctionRepository.findByTenderIdAndStatusIn(tenderId, ACTIVE);
+        List<TenderRecheck> openRechecks = recheckRepository.findByTenderIdAndStatusOrderByIdAsc(tenderId, TenderRecheck.OPEN);
+        boolean answersRecheck = openRechecks.stream()
                 .anyMatch(r -> step.name().equals(r.getStep())) && CorrectionRules.mayCorrect(t, step, role, username);
         String whyNotWho = answersRecheck ? null : CorrectionRules.whyMayNotReopen(t, step, role, username);
         if (whyNotWho != null) throw new CorrectionException(403, whyNotWho);
         String whyNot = CorrectionRules.whyNotReopenable(t, step, Instant.now());
         if (whyNot != null) throw new CorrectionException(409, whyNot);
-        if (correctionRepository.findByTenderIdAndStatusIn(tenderId, ACTIVE).stream().anyMatch(c -> step.name().equals(c.getStep()))) {
+        if (active.stream().anyMatch(c -> step.name().equals(c.getStep()))) {
             throw new CorrectionException(409, step.getLabel() + " is already reopened for correction.");
         }
+        requireItsTurn(step, active, openRechecks);
 
         TenderCorrection c = new TenderCorrection();
         c.setTenderId(tenderId);
@@ -382,6 +403,7 @@ public class TenderCorrectionService {
         if (step == CorrectionStep.SUBMISSION && othersOpen(active, open)) {
             throw new CorrectionException(409, "Finish the other corrections first, then confirm the filing again.");
         }
+        requireItsTurn(step, active, open);
         // Only what the user saw: a change made in the meantime still has to be looked at.
         List<TenderRecheck> seen = open.stream()
                 .filter(r -> step.name().equals(r.getStep()) && seenIds != null && seenIds.contains(r.getId())).toList();
@@ -390,6 +412,48 @@ public class TenderCorrectionService {
         refreshTenderMark(t);
         log(username, role, "Confirmed Step Still Correct", tenderId, step == CorrectionStep.SUBMISSION
                 ? "The bid on the portal was revised and its filing confirmed again." : step.getLabel() + " checked again: still correct.");
+    }
+
+    // ── Reopened from step 1 after a corrigendum ─────────────────────────────
+
+    /**
+     * Every finished step has to be checked again; nothing that was entered is cleared. Steps that are not
+     * finished go on as usual. The caller has locked the tender. Returns the steps to check.
+     */
+    @Transactional
+    public List<CorrectionStep> checkAllAgain(Tender t, Long corrigendumId) {
+        LocalDateTime now = LocalDateTime.now();
+        List<CorrectionStep> steps = Arrays.stream(CorrectionStep.values())
+                .filter(step -> step != CorrectionStep.OUTCOME && CorrectionRules.isFinished(t, step)).toList();
+        for (CorrectionStep step : steps) {
+            recheckRepository.save(TenderRecheck.forCorrigendum(t.getId(), step.name(), corrigendumId, now));
+        }
+        refreshTenderMark(t);
+        return steps;
+    }
+
+    /** The steps checked again because of a corrigendum, by the ID its recheck points to. */
+    public Map<Long, List<TenderRecheck>> checksAfterCorrigenda(String tenderId) {
+        return recheckRepository.findByTenderIdOrderByIdAsc(tenderId).stream().filter(r -> r.getCorrigendumId() != null)
+                .collect(Collectors.groupingBy(TenderRecheck::getCorrigendumId));
+    }
+
+    /**
+     * After a reopen from step 1 the steps are checked in order (pricing and document check together). The
+     * earlier step this one still waits for, or null when it is its turn.
+     */
+    private static CorrectionStep waitsFor(CorrectionStep step, List<TenderCorrection> active, List<TenderRecheck> open) {
+        if (open.stream().noneMatch(r -> step.name().equals(r.getStep()) && r.getCorrigendumId() != null)) return null;
+        return java.util.stream.Stream.concat(active.stream().map(TenderCorrection::getStep), open.stream().map(TenderRecheck::getStep))
+                .map(CorrectionStep::of).filter(s -> s != null && s.getCircle() < step.getCircle())
+                .min(Comparator.naturalOrder()).orElse(null);
+    }
+
+    private static void requireItsTurn(CorrectionStep step, List<TenderCorrection> active, List<TenderRecheck> open) {
+        CorrectionStep earlier = waitsFor(step, active, open);
+        if (earlier != null) {
+            throw new CorrectionException(409, "The tender was reopened from step 1. " + earlier.getLabel() + " has to be finished first.");
+        }
     }
 
     // ── Files ────────────────────────────────────────────────────────────────
@@ -835,9 +899,9 @@ public class TenderCorrectionService {
         };
     }
 
-    private static String stateOf(TenderCorrection active, boolean recheck) {
+    private static String stateOf(TenderCorrection active, boolean recheck, boolean waits) {
         if (active != null) return TenderCorrection.CHECKING.equals(active.getStatus()) ? "CHECKING" : "CORRECTING";
-        return recheck ? "RECHECK" : null;
+        return recheck ? (waits ? "QUEUED" : "RECHECK") : null;
     }
 
     private static boolean othersOpen(List<TenderCorrection> active, List<TenderRecheck> openRechecks) {
@@ -852,12 +916,12 @@ public class TenderCorrectionService {
      */
     private void refreshTenderMark(Tender t) {
         List<TenderCorrection> active = correctionRepository.findByTenderIdAndStatusIn(t.getId(), ACTIVE);
-        Set<String> rechecks = recheckRepository.findByTenderIdAndStatusOrderByIdAsc(t.getId(), TenderRecheck.OPEN).stream()
-                .map(TenderRecheck::getStep).collect(Collectors.toSet());
+        List<TenderRecheck> open = recheckRepository.findByTenderIdAndStatusOrderByIdAsc(t.getId(), TenderRecheck.OPEN);
+        Set<String> rechecks = open.stream().map(TenderRecheck::getStep).collect(Collectors.toSet());
         List<String> marks = new ArrayList<>();
         for (CorrectionStep step : CorrectionStep.values()) {
             TenderCorrection c = active.stream().filter(x -> step.name().equals(x.getStep())).findFirst().orElse(null);
-            String state = stateOf(c, rechecks.contains(step.name()));
+            String state = stateOf(c, rechecks.contains(step.name()), waitsFor(step, active, open) != null);
             if (state != null) marks.add(step.name() + ":" + state);
         }
         String mark = marks.isEmpty() ? null : String.join(",", marks);

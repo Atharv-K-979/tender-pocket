@@ -26,7 +26,9 @@ public enum PendingActionKey {
     CHECK_CORRECTED_SPEC("Check a corrected technical spec", Team.CLEARANCE, null),
     CHECK_CORRECTION("Check a corrected step", Team.MIS, null),
     CHECK_AGAIN("Check a step again after a correction", Team.EXECUTIVE, null),
-    CHECK_AGAIN_MIS("Check a step again after a correction", Team.MIS, null);
+    CHECK_AGAIN_MIS("Check a step again after a correction", Team.MIS, null),
+    // A corrigendum arrived and nobody chose what to do yet (tenders.corrigendum_state)
+    CORRIGENDUM("Corrigendum: reopen from step 1 or continue", Team.MIS, null);
 
     private final String label;
     private final Team owner;

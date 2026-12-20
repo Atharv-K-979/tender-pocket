@@ -44,6 +44,12 @@ public final class CorrectionRules {
                 || in(t.getOutcomeStatus(), "Won", "Lost") || in(t.getCurrentStage(), "WON", "LOST");
     }
 
+    /** Declined or given up. */
+    public static boolean isClosed(Tender t) {
+        return in(t.getStatus(), "Not Participating", "NON_PARTICIPATING", "Missed Opportunity")
+                || eq(t.getCurrentStage(), "UNABLE_TO_SUBMIT");
+    }
+
     /** The same checks as the step cards of the tender page: a step counts as finished once it has its tick. */
     public static boolean isFinished(Tender t, CorrectionStep step) {
         boolean filed = in(t.getStatus(), "Submitted", "Filed") || eq(t.getSubmissionStatus(), "Approved") || hasResult(t);
@@ -85,8 +91,7 @@ public final class CorrectionRules {
      */
     public static String whyNotReopenable(Tender t, CorrectionStep step, Instant now) {
         if (TenderCancelService.isSkipped(t)) return "This tender is skipped.";
-        if (in(t.getStatus(), "Not Participating", "NON_PARTICIPATING", "Missed Opportunity")
-                || eq(t.getCurrentStage(), "UNABLE_TO_SUBMIT")) {
+        if (isClosed(t)) {
             return "This tender is closed, so its steps cannot be reopened.";
         }
         if (!isFinished(t, step)) return step.getLabel() + " is not finished yet, so it can still be changed as usual.";

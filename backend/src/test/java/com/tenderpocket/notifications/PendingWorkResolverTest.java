@@ -232,4 +232,25 @@ class PendingWorkResolverTest {
         t.setCorrectionSteps("TECH_SPEC:CHECKING,EMD:CORRECTING,PRICING:RECHECK");
         assertEquals(List.of(CHECK_CORRECTED_SPEC, CORRECT_STEP, CHECK_AGAIN_MIS), keys(t));
     }
+
+    @Test
+    void aWaitingCorrigendumIsWorkForMisTeamAndHoldsBackTheSubmission() {
+        Tender t = atDualTrack("T1", "executive");
+        t.setPricingStatus("Approved");
+        t.setMisFinalPrice(100.0);
+        t.setVerificationStatus("Approved");
+        t.setCurrentStage("SUBMISSION_READY");
+        t.setCorrigendumState("WAITING");
+        assertEquals(List.of(CORRIGENDUM), keys(t));
+
+        // Reopened from step 1: only the step whose turn it is waits on somebody.
+        t.setCorrigendumState(null);
+        t.setCorrectionSteps("ASSIGNMENT:RECHECK,TECH_SPEC:QUEUED,PRICING:QUEUED");
+        assertEquals(List.of(CHECK_AGAIN_MIS), keys(t));
+
+        // A tender nobody is assigned to is asked about on its own page only.
+        Tender undecided = undecided("T2");
+        undecided.setCorrigendumState("WAITING");
+        assertEquals(List.of(DECIDE), keys(undecided));
+    }
 }

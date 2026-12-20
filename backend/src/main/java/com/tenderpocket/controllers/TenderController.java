@@ -55,6 +55,9 @@ public class TenderController {
     @Autowired(required = false)
     private com.tenderpocket.services.TenderCorrectionService correctionService;
 
+    @Autowired(required = false)
+    private com.tenderpocket.services.TenderCorrigendumService corrigendumService;
+
     @Autowired
     private com.tenderpocket.cache.TenderListSnapshot tenderListSnapshot;
 
@@ -2724,6 +2727,7 @@ public class TenderController {
         tenderRepository.deleteById(id);
         tenderProductService.deleteFor(id);
         if (correctionService != null) correctionService.deleteFor(id);
+        if (corrigendumService != null) corrigendumService.deleteFor(id);
 
         // Audit Log
         ActivityLog log = new ActivityLog(

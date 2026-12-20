@@ -82,8 +82,11 @@ public final class PendingWorkResolver {
         if (t == null || isClosed(t)) return out;
         Map<TenderWorkflowStage, TenderApprovalRequest> approvals = pendingApprovals == null ? Map.of() : pendingApprovals;
         String stage = upper(t.getCurrentStage());
+        boolean assigned = !assignedExecutive(t).isEmpty();
+        boolean corrigendumWaiting = assigned && "WAITING".equals(t.getCorrigendumState());
+        if (corrigendumWaiting) out.add(new PendingWork(PendingActionKey.CORRIGENDUM, List.of()));
         out.addAll(corrections(t));
-        boolean submissionLocked = !out.isEmpty();
+        boolean submissionLocked = corrigendumWaiting || !isBlank(t.getCorrectionSteps());
 
         if (isSubmitted(t)) {
             if (eq(t.getSubmissionStatus(), "Pending") && !submissionLocked) {
@@ -93,7 +96,7 @@ public final class PendingWorkResolver {
         }
 
         // Step 1: MIS decides and assigns an executive.
-        if (assignedExecutive(t).isEmpty()) {
+        if (!assigned) {
             out.add(new PendingWork(PendingActionKey.DECIDE, List.of()));
             return out;
         }
@@ -191,7 +194,8 @@ public final class PendingWorkResolver {
         Map<PendingActionKey, PendingWork> works = new java.util.LinkedHashMap<>();
         for (String mark : t.getCorrectionSteps().split(",")) {
             String[] parts = mark.split(":");
-            if (parts.length != 2) continue;
+            // QUEUED: an earlier step has to be checked first, so this one waits on nobody yet.
+            if (parts.length != 2 || "QUEUED".equals(parts[1])) continue;
             boolean executive = Set.of("TECH_SPEC", "BID_DOCS", "EMD").contains(parts[0]);
             PendingActionKey key = switch (parts[1]) {
                 case "CORRECTING" -> executive ? PendingActionKey.CORRECT_STEP : PendingActionKey.CORRECT_STEP_MIS;

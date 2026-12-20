@@ -286,11 +286,18 @@ public class Tender {
     private String scheduleProductModels;
 
     /**
-     * Steps reopened for correction or to be checked again, e.g. "EMD:CORRECTING,PRICING:RECHECK"; null when
-     * there are none. Written only by TenderCorrectionService, so that no other save of the tender changes it.
+     * Steps reopened for correction or to be checked again, e.g. "EMD:CORRECTING,PRICING:RECHECK"; QUEUED is a
+     * step to check again once an earlier one is done. Null when there are none. Written only by TenderCorrectionService, so that no other save of the tender changes it.
      */
     @Column(name = "correction_steps", insertable = false, updatable = false)
     private String correctionSteps;
+
+    /**
+     * "WAITING" while a corrigendum waits for MIS Team or Admin to choose "Reopen from step 1" or "Continue
+     * without change"; otherwise null. Written only by TenderCorrigendumService.
+     */
+    @Column(name = "corrigendum_state", length = 20, insertable = false, updatable = false)
+    private String corrigendumState;
 
     public Tender() {}
 
@@ -585,5 +592,8 @@ public class Tender {
 
     public String getCorrectionSteps() { return correctionSteps; }
     public void setCorrectionSteps(String correctionSteps) { this.correctionSteps = correctionSteps; }
+
+    public String getCorrigendumState() { return corrigendumState; }
+    public void setCorrigendumState(String corrigendumState) { this.corrigendumState = corrigendumState; }
 
 }
