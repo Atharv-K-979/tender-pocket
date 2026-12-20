@@ -115,6 +115,23 @@ public class GeMScraperService {
     @Value("${gem.first-page-index:1}")
     private int firstPageIndex;
 
+    /**
+     * After the keyword searches, the tenders on GeM are looked up for corrigenda: every tender somebody works
+     * on, and this many of the others, those not looked up for longest first. 0 leaves the others out; a
+     * negative number turns the lookup off.
+     */
+    @Value("${gem.corrigendum-checks-per-sync:300}")
+    private int corrigendumChecksPerSync;
+
+    @Value("${gem.base-url:https://bidplus.gem.gov.in}")
+    private String gemBaseUrl = "https://bidplus.gem.gov.in";
+
+    @Autowired(required = false)
+    private TenderCorrigendumService corrigendumService;
+
+    @Autowired(required = false)
+    private com.tenderpocket.repositories.TenderCorrigendumCheckRepository corrigendumCheckRepository;
+
     private final RestTemplate restTemplate = new RestTemplate();
     private final ObjectMapper objectMapper = new ObjectMapper();
 
@@ -200,6 +217,11 @@ public class GeMScraperService {
                 linkTendersToGem(linkLookupsPerSync);
             } catch (Exception e) {
                 System.err.println("[GeM Sync] Linking tenders from other sources to GeM failed: " + e.getMessage());
+            }
+            try {
+                checkCorrigenda(corrigendumChecksPerSync);
+            } catch (Exception e) {
+                System.err.println("[GeM Sync] Looking for corrigenda failed: " + e.getMessage());
             }
             return imported;
         } finally {
@@ -551,14 +573,7 @@ public class GeMScraperService {
                     consecutiveFailures++;
                 } else {
                     consecutiveFailures = 0;
-                    JsonNode match = null;
-                    for (JsonNode doc : docs) {
-                        if (number.equalsIgnoreCase(getJsonString(doc, "b_bid_number"))
-                                || number.equalsIgnoreCase(getJsonString(doc, "b_bid_number_parent"))) {
-                            match = doc;
-                            break;
-                        }
-                    }
+                    JsonNode match = bidByNumber(docs, number);
                     Optional<Tender> existing = match == null ? Optional.empty() : tenderRepository.findById(candidate.getId());
                     if (existing.isPresent()) {
                         enrichAndSave(existing.get(), match);
@@ -584,6 +599,157 @@ public class GeMScraperService {
                         + "%d lookup(s) failed, %d left for the next sync.",
                 linked, notListed, failed, Math.max(0, waiting.size() - lookedUp)));
         return linked;
+    }
+
+    /** A bid is still looked up this many days after its end date: GeM may extend it when it has already ended. */
+    private static final int ASSIGNED_DAYS_AFTER_END = 30;
+    private static final int UNASSIGNED_DAYS_AFTER_END = 7;
+
+    private static final Pattern BID_LINK = Pattern.compile("(?i)gem\\.gov\\.in/showbidDocument/(\\d+)");
+
+    /**
+     * Looks the tenders up in GeM's "View Corrigendum" list and stores what is new; see TenderCorrigendumService.
+     * Stops when GeM does not answer three times in a row. Returns the number of new corrigenda.
+     */
+    int checkCorrigenda(int unassignedLimit) {
+        if (unassignedLimit < 0 || corrigendumService == null || corrigendumCheckRepository == null) return 0;
+
+        LocalDate today = todayInIndia();
+        var waiting = new ArrayList<com.tenderpocket.repositories.TenderCorrigendumCheckRepository.Candidate>();
+        for (var tender : corrigendumCheckRepository.findAssignedOnGem()) {
+            if (!EmailSyncService.isPastDue(tender.getDueDate(), today.minusDays(ASSIGNED_DAYS_AFTER_END))) waiting.add(tender);
+        }
+        if (unassignedLimit > 0) {
+            waiting.addAll(corrigendumCheckRepository.findUnassignedOnGem(today.minusDays(UNASSIGNED_DAYS_AFTER_END).toString(),
+                    org.springframework.data.domain.PageRequest.of(0, unassignedLimit)));
+        }
+
+        int checked = 0, found = 0, tendersWithNew = 0, failed = 0, consecutiveFailures = 0;
+        for (var tender : waiting) {
+            if (consecutiveFailures >= 3) break;
+            Matcher link = BID_LINK.matcher(tender.getOriginalUrl() == null ? "" : tender.getOriginalUrl());
+            if (!link.find()) continue;
+            try {
+                List<GemCorrigendumPage.Entry> entries = readCorrigendaWithRetry(link.group(1));
+                corrigendumService.markChecked(tender.getId(), entries != null);
+                if (entries == null) {
+                    failed++;
+                    consecutiveFailures++;
+                } else {
+                    consecutiveFailures = 0;
+                    checked++;
+                    int added = entries.isEmpty() ? 0 : storeCorrigenda(tender.getId(), tender.getRefNo(), entries);
+                    found += added;
+                    if (added > 0) tendersWithNew++;
+                }
+                Thread.sleep(requestPauseMs);
+            } catch (InterruptedException ie) {
+                Thread.currentThread().interrupt();
+                break;
+            } catch (Exception e) {
+                failed++;
+                System.err.println("[GeM Sync] Could not store the corrigenda of tender " + tender.getId() + ": " + e.getMessage());
+            }
+        }
+        System.out.println(String.format("[GeM Sync] Corrigenda: %d tender(s) looked up, %d new corrigendum entries on %d tender(s), "
+                + "%d lookup(s) failed.%s", checked, found, tendersWithNew, failed,
+                consecutiveFailures >= 3 ? " Stopped: GeM does not answer; the next sync goes on." : ""));
+        return found;
+    }
+
+    private int storeCorrigenda(String tenderId, String refNo, List<GemCorrigendumPage.Entry> entries) throws InterruptedException {
+        Map<String, Boolean> known = corrigendumService.knownOnGem(tenderId);
+        boolean anyNew = entries.stream().anyMatch(e -> !known.containsKey(e.gemId()));
+        Map<String, TenderCorrigendumService.Download> documents = new HashMap<>();
+        for (GemCorrigendumPage.Entry entry : entries) {
+            if (entry.documentPath() == null || Boolean.TRUE.equals(known.get(entry.gemId()))) continue;
+            Thread.sleep(requestPauseMs);
+            byte[] pdf = downloadCorrigendum(entry.documentPath());
+            if (pdf != null) documents.put(entry.gemId(), new TenderCorrigendumService.Download(pdf));
+        }
+        if (!anyNew && documents.isEmpty()) return 0;
+        return corrigendumService.recordFromGem(tenderId, entries, documents, anyNew ? quantityOnGem(refNo) : null, gemBaseUrl);
+    }
+
+    /** The corrigenda of a bid, retried once with a new session. Null when GeM did not answer with the list. */
+    private List<GemCorrigendumPage.Entry> readCorrigendaWithRetry(String bidId) throws InterruptedException {
+        for (int attempt = 1; attempt <= 2; attempt++) {
+            try {
+                List<GemCorrigendumPage.Entry> entries = GemCorrigendumPage.read(fetchCorrigendumPopup(bidId));
+                if (entries != null) return entries;
+                System.err.println("[GeM Sync] GeM did not answer with the corrigendum list of bid " + bidId + " (attempt " + attempt + "/2).");
+            } catch (InterruptedException ie) {
+                throw ie;
+            } catch (Exception e) {
+                System.err.println("[GeM Sync] Could not read the corrigenda of bid " + bidId + " (attempt " + attempt + "/2): "
+                        + (e.getMessage() != null ? e.getMessage() : e.toString()));
+            }
+            cachedCookieHeader = null;
+            cachedCsrfHash = null;
+            if (attempt < 2) Thread.sleep(requestPauseMs * 2);
+        }
+        return null;
+    }
+
+    /** What GeM's "View Corrigendum" button loads. */
+    String fetchCorrigendumPopup(String bidId) throws Exception {
+        getCredentials();
+        HttpRequest request = gemRequest(gemBaseUrl + "/bidding/bid/viewCorrigendum/" + bidId, 20)
+                .header("Accept", "*/*")
+                .header("Content-Type", "application/x-www-form-urlencoded; charset=UTF-8")
+                .header("X-Requested-With", "XMLHttpRequest")
+                .POST(HttpRequest.BodyPublishers.ofString("csrf_bd_gem_nk=" + cachedCsrfHash))
+                .build();
+        HttpResponse<String> response = buildHttpClient().send(request, HttpResponse.BodyHandlers.ofString());
+        if (response.statusCode() != 200) throw new Exception("GeM answered with status " + response.statusCode());
+        return response.body();
+    }
+
+    /** The corrigendum document, or null when it could not be downloaded or is not a PDF; it is tried again on the next sync. */
+    byte[] downloadCorrigendum(String path) throws InterruptedException {
+        try {
+            getCredentials();
+            HttpRequest request = gemRequest(path.startsWith("http") ? path : gemBaseUrl + path, 60).header("Accept", "*/*").GET().build();
+            HttpResponse<byte[]> response = buildHttpClient().send(request, HttpResponse.BodyHandlers.ofByteArray());
+            if (response.statusCode() == 200 && TenderCorrigendumService.isPdf(response.body())) return response.body();
+            System.err.println("[GeM Sync] No PDF at " + path + " (status " + response.statusCode() + "); trying again on the next sync.");
+        } catch (InterruptedException ie) {
+            throw ie;
+        } catch (Exception e) {
+            System.err.println("[GeM Sync] Could not download " + path + ": " + (e.getMessage() != null ? e.getMessage() : e.toString()));
+        }
+        return null;
+    }
+
+    private HttpRequest.Builder gemRequest(String url, int timeoutSeconds) {
+        return HttpRequest.newBuilder()
+                .uri(URI.create(url))
+                .version(HttpClient.Version.HTTP_1_1)
+                .timeout(java.time.Duration.ofSeconds(timeoutSeconds))
+                .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36")
+                .header("Accept-Language", "en-US,en;q=0.9")
+                .header("Referer", gemBaseUrl + "/all-bids")
+                .header("Cookie", cachedCookieHeader);
+    }
+
+    /** The bid quantity GeM lists now, or null when the bid is not among its open bids. */
+    private Integer quantityOnGem(String refNo) throws InterruptedException {
+        if (refNo == null || refNo.isBlank()) return null;
+        Thread.sleep(requestPauseMs);
+        JsonNode match = bidByNumber(searchKeywordWithRetry(refNo.trim(), firstPageIndex), refNo.trim());
+        String quantity = match == null ? null : getJsonString(match, "b_total_quantity");
+        return quantity != null && quantity.matches("\\d{1,9}") ? Integer.valueOf(quantity) : null;
+    }
+
+    private JsonNode bidByNumber(JsonNode docs, String number) {
+        if (docs == null) return null;
+        for (JsonNode doc : docs) {
+            if (number.equalsIgnoreCase(getJsonString(doc, "b_bid_number"))
+                    || number.equalsIgnoreCase(getJsonString(doc, "b_bid_number_parent"))) {
+                return doc;
+            }
+        }
+        return null;
     }
 
     private static String linkMarkerName(String refNo) {
@@ -978,7 +1144,7 @@ public class GeMScraperService {
     private JsonNode searchKeyword(String keyword, int page) throws Exception {
         getCredentials();
 
-        String url = "https://bidplus.gem.gov.in/all-bids-data";
+        String url = gemBaseUrl + "/all-bids-data";
 
         Map<String, Object> param = new HashMap<>();
         param.put("searchBid", keyword);
@@ -1013,7 +1179,7 @@ public class GeMScraperService {
                 .header("Accept", "application/json, text/javascript, */*; q=0.01")
                 .header("Accept-Language", "en-US,en;q=0.9")
                 .header("Content-Type", "application/x-www-form-urlencoded; charset=UTF-8")
-                .header("Referer", "https://bidplus.gem.gov.in/all-bids")
+                .header("Referer", gemBaseUrl + "/all-bids")
                 .header("X-Requested-With", "XMLHttpRequest")
                 .header("Cookie", cachedCookieHeader)
                 .POST(HttpRequest.BodyPublishers.ofString(formBody))
@@ -1038,7 +1204,7 @@ public class GeMScraperService {
             return;
         }
 
-        String mainUrl = "https://bidplus.gem.gov.in/all-bids";
+        String mainUrl = gemBaseUrl + "/all-bids";
         
         HttpClient client = buildHttpClient();
 
