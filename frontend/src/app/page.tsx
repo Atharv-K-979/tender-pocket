@@ -74,6 +74,7 @@ import StatusDashboard from '@/app/components/StatusDashboard';
 import CompanyDocs from '@/app/components/CompanyDocs';
 import { FolderOpen } from 'lucide-react';
 import WorkflowPipelineStepper from '@/app/components/WorkflowPipelineStepper';
+import { corrigendumMark } from '@/lib/corrigenda';
 import { areBidDocsGenerated, hasWorkingPathSaved } from '@/lib/tenderStatus';
 import { canPerform, canonicalRole, canReviewAssignment, isAuthorizedForEmdReceipt } from '@/lib/workflowAuthorization';
 import { classifyByRefNo, getClassificationDisplay, getClassificationLabel, getSourceBadgeLabel, getSourcePortalLabel } from '@/lib/tenderClassification';
@@ -3906,6 +3907,11 @@ export default function Dashboard() {
                              })()}
                             {tender.location && <span className="tender-authority">📍 {tender.location}</span>}
                             {tender.ref_no && <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>Organization Tender ID: {tender.ref_no}</span>}
+                            {corrigendumMark(tender) && (
+                              <span style={{ fontSize: '10px', fontWeight: 600, padding: '2px 6px', borderRadius: '6px', color: '#f59e0b', backgroundColor: 'rgba(245, 158, 11, 0.1)', border: '1px solid rgba(245, 158, 11, 0.35)' }}>
+                                {corrigendumMark(tender) === 'WAITING' ? 'Corrigendum: not answered yet' : 'Corrigendum'}
+                              </span>
+                            )}
                           </div>
                           <h4 className="tender-title" title={tender.title}>{tender.product_name_as_per_tender || tender.title}</h4>
                           <div className="tender-details-row">

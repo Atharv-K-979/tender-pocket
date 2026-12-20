@@ -241,16 +241,28 @@ type Send = (path: string, body: FormData | Record<string, unknown>) => Promise<
 function RecheckBox({ info, busy, send }: { info: CorrectionStepView; busy: boolean; send: Send }) {
   const recheck = info.recheck!;
   const filing = info.step === 'SUBMISSION';
-  const because = recheck.because.map(c => c.label).join(', ');
+  const reasons = recheck.because.map(c => `${c.label} was corrected`);
+  if (recheck.corrigenda.length > 0) reasons.push('Reopened from step 1 after a corrigendum');
   return (
-    <Box color={CORRECTION_LOOK.RECHECK.color} title={filing ? 'Confirm the filing again' : 'Check again'}>
+    <Box color={CORRECTION_LOOK.RECHECK.color} title={filing ? 'Confirm the filing again' : recheck.corrigenda.length > 0 ? 'Check again after the corrigendum' : 'Check again'}>
+      {recheck.corrigenda.length > 0 && (
+        <div style={{ fontSize: '12.5px', color: 'var(--text-secondary)' }}>
+          <div>The tender was reopened from step 1. Is this step still right with these changes?</div>
+          <ChangeList changes={[...new Set(recheck.corrigenda.flatMap(c => c.changes))]} />
+          {recheck.corrigenda.some(c => c.document || c.documentUrl) && (
+            <a href="#corrigendum-section" style={{ fontSize: '12px', fontWeight: 600, color: '#3b82f6', textDecoration: 'none' }}>Open the documents in the Corrigendum section</a>
+          )}
+        </div>
+      )}
       {recheck.because.map(c => (
         <div key={c.id} style={{ fontSize: '12.5px', color: 'var(--text-secondary)' }}>
           <div>{c.label} was corrected{c.closedBy ? ` by ${c.submittedBy || c.closedBy}` : ''}{c.closedAt ? ` on ${formatWhen(c.closedAt)}` : ''}:</div>
           <ChangeList changes={c.changes} />
         </div>
       ))}
-      {recheck.waitsForOthers ? (
+      {recheck.waitsFor ? (
+        <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>The steps are checked in order. First: <strong>{recheck.waitsFor}</strong>.</div>
+      ) : recheck.waitsForOthers ? (
         <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>Finish the other steps first. Then revise the bid on the portal and confirm its filing here.</div>
       ) : recheck.canConfirm || recheck.canUpdate ? (
         <div style={rowStyle}>
@@ -268,7 +280,7 @@ function RecheckBox({ info, busy, send }: { info: CorrectionStepView; busy: bool
           {recheck.canUpdate && (
             <button
               type="button" className="btn btn-secondary" style={iconButton} disabled={busy}
-              onClick={() => send('', { step: info.step, reason: `${because} was corrected` })}
+              onClick={() => send('', { step: info.step, reason: reasons.join('; ').slice(0, 300) })}
             >
               <RotateCcw size={13} /> Update this step
             </button>

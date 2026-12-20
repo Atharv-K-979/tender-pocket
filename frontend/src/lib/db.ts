@@ -364,6 +364,7 @@ export interface Tender {
   submission_status?: 'None' | 'Pending' | 'Approved' | 'Rejected';
   /** Steps reopened for correction, e.g. "EMD:CORRECTING,PRICING:RECHECK" (see lib/corrections.ts). */
   correction_steps?: string | null;
+  corrigendum_state?: string | null;
   outcome_status?: 'None' | 'Pending' | 'Won' | 'Lost';
   spec_verification_status?: 'None' | 'Pending' | 'Approved' | 'Rejected' | 'Generated';
   has_tech_spec?: boolean;

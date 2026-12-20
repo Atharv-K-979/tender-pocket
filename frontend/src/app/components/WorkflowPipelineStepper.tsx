@@ -4,6 +4,7 @@ import React from 'react';
 import { Tender } from '@/lib/db';
 import { PIPELINE_STEPS, isBrochurePending, isBrochureUploaded, resolveTenderStageDetails } from '@/lib/tenderStatus';
 import { CORRECTION_LOOK, correctionCircles } from '@/lib/corrections';
+import { corrigendumMark } from '@/lib/corrigenda';
 import { AlertCircle, Clock, CheckCircle2, ShieldCheck, Calculator, Lock } from 'lucide-react';
 
 interface WorkflowPipelineStepperProps {
@@ -27,6 +28,7 @@ export default function WorkflowPipelineStepper({
   const brochureUploaded = isBrochureUploaded(tender);
   // Steps reopened for correction (orange) or to be checked again (amber); they lock the final submission
   const corrections = correctionCircles(tender);
+  const corrigendumWaiting = corrigendumMark(tender) === 'WAITING' && !stage.isWon && !stage.isLost;
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '14px', width: '100%' }}>
@@ -130,7 +132,7 @@ export default function WorkflowPipelineStepper({
                 boxShadow: isCurrent ? '0 0 10px rgba(99, 102, 241, 0.45)' : undefined,
                 transition: 'all 0.2s ease'
               }}>
-                {look ? (correction === 'RECHECK' ? '!' : '↺') : isDone ? '✓' : isSubmitStep && (!stage.canFinalSubmit || corrections.size > 0) ? <Lock size={11} /> : step.num}
+                {look ? (correction === 'RECHECK' ? '!' : correction === 'QUEUED' ? step.num : '↺') : isDone ? '✓' : isSubmitStep && (!stage.canFinalSubmit || corrections.size > 0 || corrigendumWaiting) ? <Lock size={11} /> : step.num}
               </div>
               <span style={{
                 fontSize: '9.5px',
@@ -187,6 +189,19 @@ export default function WorkflowPipelineStepper({
         </div>
       )}
 
+      {/* A corrigendum nobody answered yet locks the submission, whatever the step */}
+      {showActionBanner && corrigendumWaiting && (
+        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', padding: '12px 16px', borderRadius: '10px', background: 'rgba(245, 158, 11, 0.08)', border: '1px solid rgba(245, 158, 11, 0.35)', marginTop: '2px' }}>
+          <AlertCircle size={18} color="#f59e0b" style={{ flexShrink: 0 }} />
+          <div style={{ display: 'flex', flexDirection: 'column' }}>
+            <span style={{ fontSize: '13px', fontWeight: '700', color: 'var(--text-primary)' }}>Corrigendum: waiting for MIS Team or Admin</span>
+            <span style={{ fontSize: '11.5px', color: 'var(--text-muted)', marginTop: '2px' }}>
+              Final submission is locked until they choose to reopen from step 1 or to continue without change.
+            </span>
+          </div>
+        </div>
+      )}
+
       {/* Open corrections come before the usual next action */}
       {showActionBanner && corrections.size > 0 && (
         <div style={{ display: 'flex', alignItems: 'center', gap: '10px', padding: '12px 16px', borderRadius: '10px', background: 'rgba(249, 115, 22, 0.08)', border: '1px solid rgba(249, 115, 22, 0.35)', marginTop: '2px' }}>
@@ -196,7 +211,7 @@ export default function WorkflowPipelineStepper({
               {PIPELINE_STEPS.filter(s => corrections.has(s.num)).map(s => `${s.short}: ${CORRECTION_LOOK[corrections.get(s.num)!].label.toLowerCase()}`).join(' · ')}
             </span>
             <span style={{ fontSize: '11.5px', color: 'var(--text-muted)', marginTop: '2px' }}>
-              Final submission is locked until no step is orange or amber. All other work is kept.
+              Final submission is locked until every step is checked. All other work is kept.
             </span>
           </div>
         </div>

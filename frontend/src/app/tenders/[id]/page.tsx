@@ -52,6 +52,8 @@ import { areBidDocsGenerated, hasWorkingPathSaved, isBrochurePending, isBrochure
 import { listDocumentVersions, type GeneratedDocKind } from '@/lib/documentVersions';
 import { classifyByRefNo, getClassificationDisplay, getClassificationLabel, getSourceBadgeLabel, getSourcePortalLabel } from '@/lib/tenderClassification';
 import type { CorrectionStepName, CorrectionsView } from '@/lib/corrections';
+import { CorrigendumAlert, CorrigendumSection } from '@/app/components/Corrigendum';
+import type { CorrigendaView } from '@/lib/corrigenda';
 import { fetchJsonWithEtag, getTenderSummary } from '@/lib/clientCache';
 
 interface Toast {
@@ -364,6 +366,8 @@ export default function TenderDetailPage() {
   const [cancelPanelKey, setCancelPanelKey] = useState(0);
   // Steps reopened for correction, and who may do what with them (see StepCorrection).
   const [corrections, setCorrections] = useState<CorrectionsView | null>(null);
+  // Corrigenda of the tender, and whether this user decides on them (see Corrigendum).
+  const [corrigenda, setCorrigenda] = useState<CorrigendaView | null>(null);
 
   const localEditsRef = useRef<any>({});
   localEditsRef.current = {
@@ -460,6 +464,7 @@ export default function TenderDetailPage() {
     fetchTenderDetails();
     fetchComments(id);
     fetchCorrections();
+    fetchCorrigenda();
     fetchMisTeamMembers();
 
     // Background refresh every 15 s: never two at once, paused while the browser tab is hidden (and
@@ -474,7 +479,7 @@ export default function TenderDetailPage() {
       if (!document.hidden && !running) {
         running = true;
         try {
-          await Promise.all([fetchTenderDetails(true), fetchComments(id, true), fetchCorrections(true)]);
+          await Promise.all([fetchTenderDetails(true), fetchComments(id, true), fetchCorrections(true), fetchCorrigenda(true)]);
         } finally {
           running = false;
         }
@@ -668,6 +673,17 @@ export default function TenderDetailPage() {
       if (result.ok && result.data?.success) setCorrections(result.data);
     } catch (e) {
       console.error('Failed to load corrections:', e);
+    }
+  };
+
+  const fetchCorrigenda = async (onlyIfChanged = false) => {
+    if (!id) return;
+    try {
+      const result = await fetchJsonWithEtag<CorrigendaView>(fetchWithAuth, `/api/tenders/${id}/corrigenda`, responseCacheKey());
+      if (onlyIfChanged && !result.changed) return;
+      if (result.ok && result.data?.success) setCorrigenda(result.data);
+    } catch (e) {
+      console.error('Failed to load corrigenda:', e);
     }
   };
 
@@ -1902,6 +1918,15 @@ export default function TenderDetailPage() {
     </button>
   );
 
+  const corrigendumProps = {
+    tenderId: String(selectedTender?.id || id),
+    view: corrigenda,
+    fetchWithAuth,
+    showToast,
+    getDocUrl: getDocDownloadUrl,
+    onChanged: () => { fetchTenderDetails(true); fetchCorrections(); fetchCorrigenda(); }
+  };
+
   /** "Reopen for correction" of one step, shown in that step's card. */
   const renderCorrection = (step: CorrectionStepName) => (
     <StepCorrection
@@ -1964,8 +1989,9 @@ export default function TenderDetailPage() {
     selectedTender?.status === 'Filed'
   )) || isOutcomeState;
 
-  // Locked while a step is being corrected or has to be checked again.
-  const hasOpenCorrections = Boolean(selectedTender?.correction_steps);
+  // Locked while a corrigendum waits for an answer, a step is being corrected or has to be checked again.
+  const corrigendumWaiting = selectedTender?.corrigendum_state === 'WAITING';
+  const hasOpenCorrections = Boolean(selectedTender?.correction_steps) || corrigendumWaiting;
   const canFinalSubmit = isStep5Complete && !isStep6Complete && !hasOpenCorrections;
 
   const isOperationalRole = currentUser?.role !== 'Specification Team' && currentUser?.role !== 'Clearance Team' && !isBrochureRole;
@@ -2105,6 +2131,8 @@ export default function TenderDetailPage() {
               refreshKey={cancelPanelKey}
               onStateChanged={() => setCancelPanelKey(k => k + 1)}
             />
+
+            <CorrigendumAlert {...corrigendumProps} username={currentUser?.username} />
 
             {/* A skipped tender is view only: every field and button below is disabled; links still open. */}
             <fieldset disabled={isSkippedTender} className="skipped-lock" style={{ border: 0, padding: 0, margin: 0, minWidth: 0, display: 'flex', flexDirection: 'column', gap: '28px', opacity: isSkippedTender ? 0.85 : 1 }}>
@@ -3051,6 +3079,9 @@ export default function TenderDetailPage() {
                   );
                 })()}
               </div>
+
+              {/* Row 4: every corrigendum, newest first */}
+              <CorrigendumSection {...corrigendumProps} />
 
             </div>
 
