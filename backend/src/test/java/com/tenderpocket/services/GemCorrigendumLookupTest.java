@@ -86,9 +86,25 @@ class GemCorrigendumLookupTest {
     }
 
     @Test
+    void aLinkWithoutBidNumberIsNotedAsTriedSoItCannotBlockTheOthers() throws Exception {
+        Candidate odd = new Candidate() {
+            public String getId() { return "9"; }
+            public String getRefNo() { return "GEM/2026/B/9"; }
+            public String getOriginalUrl() { return "https://bidplus.gem.gov.in/showbidDocument/print"; }
+            public String getDueDate() { return day(5); }
+            public String getMisExecutive() { return "exec1"; }
+        };
+        when(checks.findAssignedOnGem()).thenReturn(List.of(odd, tender("2", day(5))));
+        scraper.checkCorrigenda(0);
+        assertEquals(List.of("2"), asked);
+        verify(corrigenda).markChecked("9", false);
+        verify(corrigenda).markChecked("2", true);
+    }
+
+    @Test
     void oldTendersAreLeftOutAndTheLookupCanBeTurnedOff() throws Exception {
         when(checks.findAssignedOnGem()).thenReturn(List.of(tender("1", day(-40)), tender("2", day(-3))));
-        when(checks.findUnassignedOnGem(anyString(), any())).thenReturn(List.of(tender("3", day(2))));
+        when(checks.findUnassignedOnGem(anyString(), anyString(), any())).thenReturn(List.of(tender("3", day(2))));
         scraper.checkCorrigenda(0);
         assertEquals(List.of("2"), asked);
         scraper.checkCorrigenda(50);

@@ -620,7 +620,7 @@ public class GeMScraperService {
             if (!EmailSyncService.isPastDue(tender.getDueDate(), today.minusDays(ASSIGNED_DAYS_AFTER_END))) waiting.add(tender);
         }
         if (unassignedLimit > 0) {
-            waiting.addAll(corrigendumCheckRepository.findUnassignedOnGem(today.minusDays(UNASSIGNED_DAYS_AFTER_END).toString(),
+            waiting.addAll(corrigendumCheckRepository.findUnassignedOnGem(today.minusDays(UNASSIGNED_DAYS_AFTER_END).toString(), today.toString(),
                     org.springframework.data.domain.PageRequest.of(0, unassignedLimit)));
         }
 
@@ -628,7 +628,11 @@ public class GeMScraperService {
         for (var tender : waiting) {
             if (consecutiveFailures >= 3) break;
             Matcher link = BID_LINK.matcher(tender.getOriginalUrl() == null ? "" : tender.getOriginalUrl());
-            if (!link.find()) continue;
+            if (!link.find()) {
+                // No bid number in the link: noted as tried, so that it does not come first again on every sync.
+                corrigendumService.markChecked(tender.getId(), false);
+                continue;
+            }
             try {
                 List<GemCorrigendumPage.Entry> entries = readCorrigendaWithRetry(link.group(1));
                 corrigendumService.markChecked(tender.getId(), entries != null);
