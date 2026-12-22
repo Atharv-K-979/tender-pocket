@@ -49,7 +49,8 @@ import {
   BookOpen,
   ClipboardCheck,
   Shield,
-  Lock
+  Lock,
+  FileWarning
 } from 'lucide-react';
 import {
   BarChart,
@@ -2053,6 +2054,13 @@ export default function Dashboard() {
     setActiveTab('tenders'); // the list effect loads the Tender Repository with these filters
   };
 
+  // The Corrigenda card opens every tender with a corrigendum: the list's "Corrigendum Alerts Only", any status.
+  const handleCorrigendumCardClick = () => {
+    handleMetricCardClick('');
+    setMisExecutiveFilter('');
+    setCorrigendumFilter(true);
+  };
+
   const dbStatusToPlainEnglish = (status: string): string => {
     if (!status) return 'New';
     switch (status) {
@@ -2765,6 +2773,7 @@ export default function Dashboard() {
   const participatingTenders = analytics?.metrics?.participatingCount || 0;
   const notParticipatingTenders = analytics?.metrics?.notParticipatingCount || 0;
   const skippedTenders = analytics?.metrics?.skippedCount || 0;
+  const corrigendumTenders = analytics?.metrics?.corrigendumCount || 0;
   const lapsedTenders = analytics?.metrics?.lapsedCount || 0;
   
   const t2_3DaysCount = analytics?.metrics?.t2_3DaysCount || 0;
@@ -3423,6 +3432,25 @@ export default function Dashboard() {
                               <h3>Due in 3 Days (T2-3)</h3>
                               <div className="metric-number">{t2_3DaysCount}</div>
                               <div className="metric-trend">Closing soon (active only)</div>
+                            </div>
+                          </div>
+                        </section>
+                      </div>
+
+                      {/* Corrigenda */}
+                      <div>
+                        <h2 style={{ fontSize: '13px', fontWeight: '700', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '1px', marginBottom: '12px' }}>
+                          Corrigenda
+                        </h2>
+                        <section className="metrics-grid" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))', gap: '16px' }}>
+                          <div className="card metric-card" onClick={handleCorrigendumCardClick} style={{ borderLeft: '3px solid var(--accent-yellow)' }}>
+                            <div className="metric-icon-box" style={{ backgroundColor: 'rgba(245, 158, 11, 0.1)', color: 'var(--accent-yellow)' }}>
+                              <FileWarning size={24} />
+                            </div>
+                            <div className="metric-info">
+                              <h3>Corrigendum Arrived</h3>
+                              <div className="metric-number">{corrigendumTenders}</div>
+                              <div className="metric-trend">Tenders with 1 or more corrigenda</div>
                             </div>
                           </div>
                         </section>

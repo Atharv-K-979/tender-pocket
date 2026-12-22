@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useEffect, useRef, useState } from 'react';
-import { ChevronRight, FileText, FileWarning, Loader2, Plus, RotateCcw, Send } from 'lucide-react';
+import { ChevronRight, FileText, FileWarning, Loader2, Plus, RotateCcw, Send, X } from 'lucide-react';
 import { formatWhen, timeLeft } from '@/lib/corrections';
 import { formatPublished, type CorrigendaView, type Corrigendum, type CorrigendumRequest, type WaitingCorrigendum } from '@/lib/corrigenda';
 
@@ -117,7 +117,11 @@ interface Props {
   onChanged: () => void;
 }
 
-/** The popup, and the banner that stays for the teams that cannot decide. */
+/**
+ * The popup, and the box at the top of the page once it is closed. MIS Team and Admin may close it to decide
+ * later: the box keeps both choices, and the popup opens again the next time the tender is opened or when
+ * another corrigendum arrives. The other teams see it once per corrigendum.
+ */
 export function CorrigendumAlert({ tenderId, view, fetchWithAuth, showToast, getDocUrl, onChanged, username }: Props & { username?: string }) {
   const { busy, send } = useSend(fetchWithAuth, showToast, onChanged);
   const [closed, setClosed] = useState<string | null>(null);
@@ -128,13 +132,13 @@ export function CorrigendumAlert({ tenderId, view, fetchWithAuth, showToast, get
   const waiting = view ? view.corrigenda.filter(c => c.status === 'WAITING') : [];
   // A request made after "Continue without change" is about the newest corrigendum.
   const shown = waiting.length > 0 ? waiting : view?.request ? view.corrigenda.slice(0, 1) : [];
-  // Other teams close the popup; it opens again only for a new corrigendum.
   const seenKey = `corrigendum-seen:${username || ''}:${tenderId}`;
   const seenValue = waiting.map(c => c.id).join(',');
   const decides = Boolean(view?.canDecide);
-  const alreadySeen = closed === seenValue || (typeof window !== 'undefined' && localStorage.getItem(seenKey) === seenValue);
+  const closedNow = closed === seenValue;
+  const alreadySeen = closedNow || (typeof window !== 'undefined' && localStorage.getItem(seenKey) === seenValue);
   const informs = Boolean(view?.waiting) && !decides && !alreadySeen;
-  const open = decides || informs;
+  const open = (decides && !closedNow) || informs;
 
   useEffect(() => {
     if (open) dialogRef.current?.focus();
@@ -143,7 +147,10 @@ export function CorrigendumAlert({ tenderId, view, fetchWithAuth, showToast, get
   if (!view || (!view.waiting && !view.request)) return null;
 
   const close = () => {
-    try { localStorage.setItem(seenKey, seenValue); } catch { /* shown again next time */ }
+    // Only for the other teams: for MIS Team and Admin it is closed for this visit.
+    if (!decides) {
+      try { localStorage.setItem(seenKey, seenValue); } catch { /* shown again next time */ }
+    }
     setClosed(seenValue);
   };
   const decide = (decision: 'REOPEN' | 'CONTINUE') =>
@@ -193,10 +200,26 @@ export function CorrigendumAlert({ tenderId, view, fetchWithAuth, showToast, get
             <div style={{ fontSize: '12.5px', color: 'var(--text-secondary)', lineHeight: 1.6 }}>
               <div style={{ fontSize: '13.5px', fontWeight: 700, color: 'var(--text-primary)' }}>{title}</div>
               {view.request && <div>Asked by {view.request.requestedBy}: <em>{view.request.reason}</em></div>}
-              {onlyRequest ? 'Waiting for MIS Team or Admin.'
+              {decides ? (
+                <>
+                  {left && <div>Time left to the end date: <strong>{left}</strong></div>}
+                  <div>Choose &quot;Reopen from step 1&quot; or &quot;Continue without change&quot;.{!onlyRequest && ' Final submission is locked until you choose.'}</div>
+                </>
+              ) : onlyRequest ? 'Waiting for MIS Team or Admin.'
                 : 'Waiting for MIS Team or Admin to reopen it from step 1 or to continue without change. Final submission is locked until then. All details are in the Corrigendum section below.'}
             </div>
           </div>
+          {decides && (
+            <>
+              {shown.length > 0 && (
+                <div style={{ maxHeight: '225px', overflowY: 'auto' }}>
+                  <CorrigendumEntries items={shown} getDocUrl={getDocUrl} />
+                </div>
+              )}
+              {view.filed && <div style={{ fontSize: '12.5px', color: '#f97316', fontWeight: 600 }}>This bid is already submitted. If it is reopened, it has to be revised on the portal too.</div>}
+              <DecisionButtons busy={busy} whyNotReopen={view.whyNotReopen} onDecide={decide} />
+            </>
+          )}
           {askForm}
         </div>
       )}
@@ -206,11 +229,18 @@ export function CorrigendumAlert({ tenderId, view, fetchWithAuth, showToast, get
           <div
             ref={dialogRef} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby="corrigendum-title" className="modal-content"
             style={{ maxWidth: '620px', width: '94%', maxHeight: '90vh', display: 'flex', flexDirection: 'column', outline: 'none' }}
+            onKeyDown={e => { if (e.key === 'Escape') close(); }}
           >
             <header className="modal-header">
               <h3 id="corrigendum-title" className="modal-title" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                 <FileWarning size={18} color={AMBER} /> {title}
               </h3>
+              <button
+                type="button" className="modal-close" onClick={close} style={{ flexShrink: 0 }}
+                aria-label="Close" title={decides ? 'Close: decide later from the top of the page' : 'Close'}
+              >
+                <X size={20} />
+              </button>
             </header>
             <div style={{ padding: '18px 20px', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '12px' }}>
               {view.request && <RequestNote request={view.request} />}

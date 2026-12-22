@@ -740,7 +740,8 @@ public class TenderController {
     }
 
     /** "Corrigendum Alerts Only" in the Tender Repository: a corrigendum flag, or a note mentioning one. */
-    private static boolean isCorrigendumAlert(Tender t) {
+    /** What "Corrigendum Alerts Only" lists and the Corrigenda card of the dashboard counts. */
+    static boolean isCorrigendumAlert(Tender t) {
         return "Yes".equals(t.getCorrigendumRemark())
                 || (t.getNotes() != null && t.getNotes().toLowerCase(Locale.ROOT).contains("corrigendum"));
     }
