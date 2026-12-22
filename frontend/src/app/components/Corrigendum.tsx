@@ -16,6 +16,7 @@ type ShowToast = (message: string, type: 'success' | 'error') => void;
 
 const AMBER = '#f59e0b';
 const buttonStyle: React.CSSProperties = { display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: '6px', fontSize: '12.5px', padding: '9px 16px', fontWeight: 600 };
+const smallButtonStyle: React.CSSProperties = { ...buttonStyle, fontSize: '12px', padding: '7px 12px', flex: '1 1 auto', whiteSpace: 'nowrap' };
 const inputStyle: React.CSSProperties = {
   padding: '8px 10px', borderRadius: '6px', border: '1px solid var(--border-color)', background: 'var(--bg-app)',
   color: 'var(--text-primary)', fontSize: '12.5px', outline: 'none', width: '100%', fontFamily: 'inherit'
@@ -87,19 +88,23 @@ function RequestNote({ request }: { request: CorrigendumRequest }) {
   );
 }
 
-/** The two choices. Reopening is off, with the reason, once the end date has passed. */
-function DecisionButtons({ busy, whyNotReopen, onDecide }: { busy: string | null; whyNotReopen: string | null; onDecide: (decision: 'REOPEN' | 'CONTINUE') => void }) {
+/** The two choices. Reopening is off, with the reason (small: as a tooltip), once the end date has passed. */
+function DecisionButtons({ busy, whyNotReopen, onDecide, small = false }: {
+  busy: string | null; whyNotReopen: string | null; onDecide: (decision: 'REOPEN' | 'CONTINUE') => void; small?: boolean;
+}) {
+  const style: React.CSSProperties = small ? smallButtonStyle : { ...buttonStyle, flex: '1 1 200px' };
   return (
     <>
-      {whyNotReopen && <div style={{ fontSize: '12px', color: '#f97316' }}>{whyNotReopen}</div>}
-      <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
+      {whyNotReopen && !small && <div style={{ fontSize: '12px', color: '#f97316' }}>{whyNotReopen}</div>}
+      <div style={{ display: 'flex', gap: small ? '8px' : '10px', flexWrap: 'wrap' }}>
         <button
           type="button" className="btn btn-primary" disabled={busy !== null || Boolean(whyNotReopen)} onClick={() => onDecide('REOPEN')}
-          style={{ ...buttonStyle, flex: '1 1 200px', background: '#f97316', borderColor: '#f97316', opacity: whyNotReopen ? 0.5 : 1 }}
+          title={small ? whyNotReopen || undefined : undefined}
+          style={{ ...style, background: '#f97316', borderColor: '#f97316', opacity: whyNotReopen ? 0.5 : 1 }}
         >
           {busy === 'REOPEN' ? <Loader2 size={14} className="animate-spin" /> : <RotateCcw size={14} />} Reopen from step 1
         </button>
-        <button type="button" className="btn btn-secondary" disabled={busy !== null} onClick={() => onDecide('CONTINUE')} style={{ ...buttonStyle, flex: '1 1 200px' }}>
+        <button type="button" className="btn btn-secondary" disabled={busy !== null} onClick={() => onDecide('CONTINUE')} style={style}>
           {busy === 'CONTINUE' ? <Loader2 size={14} className="animate-spin" /> : <ChevronRight size={14} />} Continue without change
         </button>
       </div>
@@ -118,13 +123,14 @@ interface Props {
 }
 
 /**
- * The popup, and the box at the top of the page once it is closed. MIS Team and Admin may close it to decide
- * later: the box keeps both choices, and the popup opens again the next time the tender is opened or when
- * another corrigendum arrives. The other teams see it once per corrigendum.
+ * The popup, and the small box at the top of the page once it is closed: how many corrigenda arrived and the
+ * choices; a click on it opens the popup again. For MIS Team and Admin, who may decide later, the popup also
+ * opens the next time the tender is opened. The other teams see it once per corrigendum.
  */
 export function CorrigendumAlert({ tenderId, view, fetchWithAuth, showToast, getDocUrl, onChanged, username }: Props & { username?: string }) {
   const { busy, send } = useSend(fetchWithAuth, showToast, onChanged);
-  const [closed, setClosed] = useState<string | null>(null);
+  // Closed or opened again by hand: holds until another corrigendum arrives.
+  const [byHand, setByHand] = useState<{ ids: string; open: boolean } | null>(null);
   const [asking, setAsking] = useState(false);
   const [reason, setReason] = useState('');
   const dialogRef = useRef<HTMLDivElement>(null);
@@ -135,23 +141,22 @@ export function CorrigendumAlert({ tenderId, view, fetchWithAuth, showToast, get
   const seenKey = `corrigendum-seen:${username || ''}:${tenderId}`;
   const seenValue = waiting.map(c => c.id).join(',');
   const decides = Boolean(view?.canDecide);
-  const closedNow = closed === seenValue;
-  const alreadySeen = closedNow || (typeof window !== 'undefined' && localStorage.getItem(seenKey) === seenValue);
-  const informs = Boolean(view?.waiting) && !decides && !alreadySeen;
-  const open = (decides && !closedNow) || informs;
+  const alreadySeen = typeof window !== 'undefined' && localStorage.getItem(seenKey) === seenValue;
+  const open = byHand?.ids === seenValue ? byHand.open : decides || (Boolean(view?.waiting) && !alreadySeen);
 
   useEffect(() => {
-    if (open) dialogRef.current?.focus();
+    if (open && !dialogRef.current?.contains(document.activeElement)) dialogRef.current?.focus();
   }, [open]);
 
   if (!view || (!view.waiting && !view.request)) return null;
 
+  const openAgain = () => setByHand({ ids: seenValue, open: true });
   const close = () => {
     // Only for the other teams: for MIS Team and Admin it is closed for this visit.
     if (!decides) {
       try { localStorage.setItem(seenKey, seenValue); } catch { /* shown again next time */ }
     }
-    setClosed(seenValue);
+    setByHand({ ids: seenValue, open: false });
   };
   const decide = (decision: 'REOPEN' | 'CONTINUE') =>
     send(decision, tenderId, '/decide', { decision, ids: shown.map(c => c.id) });
@@ -194,33 +199,35 @@ export function CorrigendumAlert({ tenderId, view, fetchWithAuth, showToast, get
   return (
     <>
       {!open && (
-        <div style={{ border: `1px solid ${AMBER}73`, background: `${AMBER}12`, borderRadius: '12px', padding: '14px 18px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
-          <div style={{ display: 'flex', alignItems: 'flex-start', gap: '10px' }}>
-            <FileWarning size={18} color={AMBER} style={{ flexShrink: 0, marginTop: '1px' }} />
-            <div style={{ fontSize: '12.5px', color: 'var(--text-secondary)', lineHeight: 1.6 }}>
-              <div style={{ fontSize: '13.5px', fontWeight: 700, color: 'var(--text-primary)' }}>{title}</div>
-              {view.request && <div>Asked by {view.request.requestedBy}: <em>{view.request.reason}</em></div>}
-              {decides ? (
-                <>
-                  {left && <div>Time left to the end date: <strong>{left}</strong></div>}
-                  <div>Choose &quot;Reopen from step 1&quot; or &quot;Continue without change&quot;.{!onlyRequest && ' Final submission is locked until you choose.'}</div>
-                </>
-              ) : onlyRequest ? 'Waiting for MIS Team or Admin.'
-                : 'Waiting for MIS Team or Admin to reopen it from step 1 or to continue without change. Final submission is locked until then. All details are in the Corrigendum section below.'}
-            </div>
+        <div
+          onClick={openAgain}
+          style={{ border: `1px solid ${AMBER}73`, background: `${AMBER}12`, borderRadius: '12px', padding: '10px 14px', display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '10px 16px', cursor: 'pointer' }}
+        >
+          {/* The keyboard's way to the popup: its click reaches the box. */}
+          <button
+            type="button" aria-haspopup="dialog"
+            style={{ flex: '1 1 240px', display: 'flex', alignItems: 'center', gap: '10px', padding: 0, border: 'none', background: 'none', textAlign: 'left', fontFamily: 'inherit', cursor: 'pointer' }}
+          >
+            <FileWarning size={18} color={AMBER} style={{ flexShrink: 0 }} />
+            <span>
+              <span style={{ display: 'block', fontSize: '13.5px', fontWeight: 700, color: 'var(--text-primary)' }}>
+                {onlyRequest ? title : `${waiting.length} ${waiting.length === 1 ? 'corrigendum' : 'corrigenda'} arrived for this tender`}
+              </span>
+              <span style={{ fontSize: '12px', color: 'var(--text-secondary)' }}>
+                {!decides && 'Waiting for MIS Team or Admin. '}<span style={{ textDecoration: 'underline' }}>Click to see more info</span>
+              </span>
+            </span>
+          </button>
+          <div onClick={e => e.stopPropagation()} style={{ cursor: 'default' }}>
+            {decides ? <DecisionButtons small busy={busy} whyNotReopen={view.whyNotReopen} onDecide={decide} /> : view.canRequest && (
+              <button
+                type="button" className="btn btn-primary" onClick={() => { setAsking(true); openAgain(); }}
+                style={{ ...smallButtonStyle, background: '#f97316', borderColor: '#f97316' }}
+              >
+                <RotateCcw size={14} /> Request reopen from step 1
+              </button>
+            )}
           </div>
-          {decides && (
-            <>
-              {shown.length > 0 && (
-                <div style={{ maxHeight: '225px', overflowY: 'auto' }}>
-                  <CorrigendumEntries items={shown} getDocUrl={getDocUrl} />
-                </div>
-              )}
-              {view.filed && <div style={{ fontSize: '12.5px', color: '#f97316', fontWeight: 600 }}>This bid is already submitted. If it is reopened, it has to be revised on the portal too.</div>}
-              <DecisionButtons busy={busy} whyNotReopen={view.whyNotReopen} onDecide={decide} />
-            </>
-          )}
-          {askForm}
         </div>
       )}
 
