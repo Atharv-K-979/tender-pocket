@@ -195,6 +195,7 @@ class WorkflowPermissionsTest {
         authenticate("MIS Team");
         var tender = new Tender();
         tender.setId("T-1"); tender.setCurrentStage(stage);
+        tender.setDocumentChecklist(com.tenderpocket.utils.TenderDocumentChecklist.allAnswered("Yes")); // documents are approved only after the checklist
         var request = new TenderApprovalRequest("T-1", TenderWorkflowStage.valueOf(stage),
                 "executive", "verified-user", "PENDING");
         var tenders = mock(TenderRepository.class);

@@ -711,6 +711,7 @@ public class TenderControllerTest {
 
         tender1.setWorkingPath(null);
         tender1.setDownloadedDocs("[{\"filename\":\"Bid_Documents_T1.pdf\",\"name\":\"Generated Bid Documents (PDF)\"}]");
+        tender1.setDocumentChecklist(com.tenderpocket.utils.TenderDocumentChecklist.allAnswered("Yes"));
 
         Map<String, Object> body = new HashMap<>();
         body.put("verification_status", "Approved");
@@ -1849,5 +1850,170 @@ public class TenderControllerTest {
         Map<?, ?> after = (Map<?, ?>) tenderController.getAssignments("Admin", "admin", null, null, null, null, null,
                 "scraped_at", "desc", "", "executive", "assigned_at", "desc", 1, 10, 100, name, shown.size()).getBody();
         assertEquals(List.of(), after.get("groupItems"));
+    }
+
+    // ── General tender checklist (Step 5 Track B, before document verification) ─────────────
+
+    private static final String BID_DOCS = "[{\"filename\":\"Bid_Documents_T1.pdf\",\"name\":\"Generated Bid Documents (PDF)\"}]";
+
+    private Map<String, Object> checklistAnswers(String answer, int howMany) {
+        Map<String, Object> answers = new LinkedHashMap<>();
+        for (var item : com.tenderpocket.utils.TenderDocumentChecklist.ITEMS.subList(0, howMany)) {
+            answers.put(item.key(), answer);
+        }
+        return answers;
+    }
+
+    @Test
+    void executiveSavesAPartlyFilledChecklist() {
+        authenticate("exec1", "Tender Executive");
+
+        Map<String, Object> body = new HashMap<>();
+        body.put("document_checklist", checklistAnswers("Yes", 10));
+
+        ResponseEntity<?> response = tenderController.updateTender("Tender Executive", "exec1", "T1", body);
+
+        assertEquals(HttpStatus.OK, response.getStatusCode());
+        assertEquals(10, com.tenderpocket.utils.TenderDocumentChecklist.answers(tender1.getDocumentChecklist()).size());
+        assertFalse(com.tenderpocket.utils.TenderDocumentChecklist.isComplete(tender1.getDocumentChecklist()));
+    }
+
+    @Test
+    void onlyTheTenderExecutiveFillsTheChecklist() {
+        authenticate("misteam", "MIS Team");
+
+        Map<String, Object> body = new HashMap<>();
+        body.put("document_checklist", checklistAnswers("Yes", 43));
+
+        ResponseEntity<?> response = tenderController.updateTender("MIS Team", "misteam", "T1", body);
+
+        assertEquals(HttpStatus.FORBIDDEN, response.getStatusCode());
+        assertNull(tender1.getDocumentChecklist());
+    }
+
+    @Test
+    void checklistAnswersMustBeYesOrNo() {
+        authenticate("exec1", "Tender Executive");
+
+        Map<String, Object> answers = checklistAnswers("Yes", 3);
+        answers.put("pan_card", "Maybe");
+        Map<String, Object> body = new HashMap<>();
+        body.put("document_checklist", answers);
+
+        ResponseEntity<?> response = tenderController.updateTender("Tender Executive", "exec1", "T1", body);
+
+        assertEquals(HttpStatus.BAD_REQUEST, response.getStatusCode());
+        assertNull(tender1.getDocumentChecklist());
+    }
+
+    @Test
+    void documentsCannotGoToMisUntilEveryDocumentIsAnswered() {
+        authenticate("exec1", "Tender Executive");
+        tender1.setDownloadedDocs(BID_DOCS);
+
+        Map<String, Object> body = new HashMap<>();
+        body.put("document_checklist", checklistAnswers("Yes", 42)); // one left
+        body.put("verification_status", "Pending");
+
+        ResponseEntity<?> response = tenderController.updateTender("Tender Executive", "exec1", "T1", body);
+
+        assertEquals(HttpStatus.BAD_REQUEST, response.getStatusCode());
+        assertTrue(((Map<?, ?>) response.getBody()).get("error").toString().contains("1 of 43"));
+        assertNotEquals("Pending", tender1.getVerificationStatus());
+        assertNull(tender1.getDocumentChecklist(), "nothing is saved when the request is refused");
+    }
+
+    @Test
+    void documentsGoToMisOnceEveryDocumentIsAnsweredAndNoIsAllowed() {
+        authenticate("exec1", "Tender Executive");
+        tender1.setDownloadedDocs(BID_DOCS);
+
+        Map<String, Object> answers = checklistAnswers("Yes", 43);
+        answers.put("emd_exemption_letter", "No");
+        answers.put("others", "No");
+        Map<String, Object> body = new HashMap<>();
+        body.put("document_checklist", answers);
+        body.put("verification_status", "Pending");
+
+        ResponseEntity<?> response = tenderController.updateTender("Tender Executive", "exec1", "T1", body);
+
+        assertEquals(HttpStatus.OK, response.getStatusCode());
+        assertEquals("Pending", tender1.getVerificationStatus());
+        assertTrue(com.tenderpocket.utils.TenderDocumentChecklist.isComplete(tender1.getDocumentChecklist()));
+        assertEquals("No", com.tenderpocket.utils.TenderDocumentChecklist.answers(tender1.getDocumentChecklist()).get("others"));
+    }
+
+    @Test
+    void aChecklistSavedEarlierIsEnoughToSubmit() {
+        authenticate("exec1", "Tender Executive");
+        tender1.setDownloadedDocs(BID_DOCS);
+        tender1.setDocumentChecklist(com.tenderpocket.utils.TenderDocumentChecklist.allAnswered("Yes"));
+
+        Map<String, Object> body = new HashMap<>();
+        body.put("verification_status", "Pending");
+
+        ResponseEntity<?> response = tenderController.updateTender("Tender Executive", "exec1", "T1", body);
+
+        assertEquals(HttpStatus.OK, response.getStatusCode());
+        assertEquals("Pending", tender1.getVerificationStatus());
+    }
+
+    @Test
+    void checklistIsLockedWhileTheDocumentsAreWithMis() {
+        authenticate("exec1", "Tender Executive");
+        tender1.setDocumentChecklist(com.tenderpocket.utils.TenderDocumentChecklist.allAnswered("Yes"));
+        tender1.setVerificationStatus("Pending");
+
+        Map<String, Object> body = new HashMap<>();
+        body.put("document_checklist", checklistAnswers("No", 43));
+
+        ResponseEntity<?> response = tenderController.updateTender("Tender Executive", "exec1", "T1", body);
+
+        assertEquals(HttpStatus.CONFLICT, response.getStatusCode());
+        assertEquals(com.tenderpocket.utils.TenderDocumentChecklist.allAnswered("Yes"), tender1.getDocumentChecklist());
+    }
+
+    @Test
+    void aTenderSentToMisBeforeTheChecklistExistedCanStillHaveItFilled() {
+        authenticate("exec1", "Tender Executive");
+        tender1.setVerificationStatus("Pending"); // sent earlier, no checklist yet
+
+        Map<String, Object> body = new HashMap<>();
+        body.put("document_checklist", checklistAnswers("Yes", 43));
+
+        ResponseEntity<?> response = tenderController.updateTender("Tender Executive", "exec1", "T1", body);
+
+        assertEquals(HttpStatus.OK, response.getStatusCode());
+        assertTrue(com.tenderpocket.utils.TenderDocumentChecklist.isComplete(tender1.getDocumentChecklist()));
+    }
+
+    @Test
+    void checklistCanBeChangedAgainAfterMisSendsTheDocumentsBack() {
+        authenticate("exec1", "Tender Executive");
+        tender1.setDocumentChecklist(com.tenderpocket.utils.TenderDocumentChecklist.allAnswered("No"));
+        tender1.setVerificationStatus("Rejected");
+
+        Map<String, Object> body = new HashMap<>();
+        body.put("document_checklist", checklistAnswers("Yes", 43));
+
+        ResponseEntity<?> response = tenderController.updateTender("Tender Executive", "exec1", "T1", body);
+
+        assertEquals(HttpStatus.OK, response.getStatusCode());
+        assertEquals(com.tenderpocket.utils.TenderDocumentChecklist.allAnswered("Yes"), tender1.getDocumentChecklist());
+    }
+
+    @Test
+    void misCannotApproveTheDocumentsBeforeTheChecklistIsFilled() {
+        authenticate("misteam", "MIS Team");
+        tender1.setDownloadedDocs(BID_DOCS);
+
+        Map<String, Object> body = new HashMap<>();
+        body.put("verification_status", "Approved");
+
+        ResponseEntity<?> response = tenderController.updateTender("MIS Team", "misteam", "T1", body);
+
+        assertEquals(HttpStatus.CONFLICT, response.getStatusCode());
+        assertTrue(((Map<?, ?>) response.getBody()).get("error").toString().contains("document checklist"));
+        assertNotEquals("Approved", tender1.getVerificationStatus());
     }
 }

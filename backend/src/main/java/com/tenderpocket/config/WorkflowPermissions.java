@@ -141,6 +141,11 @@ public final class WorkflowPermissions {
             if (!List.of("Approved", "Rejected", "Pending", "None").contains(val) && !isMis) return false;
         }
 
+        // Document checklist (filled before document verification): only the Tender Executive
+        if (hasAnyKey(body, "document_checklist", "documentChecklist") && !isExec) {
+            return false;
+        }
+
         // Payment status
         if (hasAnyKey(body, "payment_status", "paymentStatus")) {
             String val = String.valueOf(getAnyVal(body, "payment_status", "paymentStatus"));

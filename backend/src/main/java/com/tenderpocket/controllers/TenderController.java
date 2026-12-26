@@ -2011,6 +2011,40 @@ public class TenderController {
                     "error", "Generated bid documents are required before submitting or approving document verification."));
         }
 
+        // The general tender checklist, filled by the Tender Executive before document verification.
+        String newDocumentChecklist = null;
+        if (body.containsKey("document_checklist") || body.containsKey("documentChecklist")) {
+            // Once every document is answered and the documents are with the MIS Team (or approved), the
+            // answers MIS is looking at do not change. A tender sent for verification before the checklist
+            // existed can still have it filled.
+            boolean locked = "Approved".equals(tender.getVerificationStatus())
+                    || ("Pending".equals(tender.getVerificationStatus())
+                        && com.tenderpocket.utils.TenderDocumentChecklist.isComplete(tender.getDocumentChecklist()));
+            if (locked) {
+                return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of("success", false,
+                        "error", "The document checklist cannot be changed while the documents are with the MIS Team or after they are approved."));
+            }
+            try {
+                newDocumentChecklist = com.tenderpocket.utils.TenderDocumentChecklist.toStored(
+                        body.containsKey("document_checklist") ? body.get("document_checklist") : body.get("documentChecklist"));
+            } catch (IllegalArgumentException e) {
+                return ResponseEntity.badRequest().body(Map.of("success", false, "error", e.getMessage()));
+            }
+        }
+        if ("Approved".equals(requestedVerStatus) && !com.tenderpocket.utils.TenderDocumentChecklist.isComplete(tender.getDocumentChecklist())) {
+            return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of("success", false,
+                    "error", com.tenderpocket.utils.TenderDocumentChecklist.notCompleteMessage(tender.getDocumentChecklist())));
+        }
+        if ("Pending".equals(requestedVerStatus)) {
+            String checklist = newDocumentChecklist != null ? newDocumentChecklist : tender.getDocumentChecklist();
+            int unanswered = com.tenderpocket.utils.TenderDocumentChecklist.unanswered(checklist).size();
+            if (unanswered > 0) {
+                return ResponseEntity.badRequest().body(Map.of("success", false,
+                        "error", "Mark every document in the checklist as Yes or No before submitting for MIS audit. "
+                                + unanswered + " of " + com.tenderpocket.utils.TenderDocumentChecklist.ITEMS.size() + " still not answered."));
+            }
+        }
+
         // Field-specific validation for all editable parameters
         Map<String, String> fieldErrors = new LinkedHashMap<>();
 
@@ -2547,6 +2581,11 @@ public class TenderController {
             }
             tender.setPaymentStatus(val);
             logDetails.add("payment status updated to '" + val + "'");
+        }
+
+        if (newDocumentChecklist != null && !newDocumentChecklist.equals(tender.getDocumentChecklist())) {
+            tender.setDocumentChecklist(newDocumentChecklist);
+            logDetails.add("document checklist saved (" + com.tenderpocket.utils.TenderDocumentChecklist.summary(newDocumentChecklist) + ")");
         }
 
         if (body.containsKey("verification_status") || body.containsKey("verificationStatus")) {

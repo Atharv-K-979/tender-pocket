@@ -517,6 +517,11 @@ public class WorkflowSyncController {
         if (!"MIS Team".equalsIgnoreCase(role)) {
             return WorkflowPermissions.denied();
         }
+        // The Tender Executive fills the general tender checklist first; MIS verifies the documents after it.
+        String checklistProblem = workflowSyncService.documentChecklistProblem(tenderId);
+        if (checklistProblem != null) {
+            return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of("success", false, "error", checklistProblem));
+        }
         String remarks = body != null ? body.getOrDefault("remarks", "All documents verified.") : "All documents verified.";
         TenderWorkflowState state = workflowSyncService.approveTrackBDocs(tenderId, getUsername(), remarks);
 

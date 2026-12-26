@@ -665,6 +665,13 @@ public class ApprovalController {
             }
         }
 
+        // The Tender Executive fills the general tender checklist first; MIS verifies the documents after it.
+        if ("APPROVED".equals(action) && "DOC_VERIFICATION".equalsIgnoreCase(stage)
+                && !com.tenderpocket.utils.TenderDocumentChecklist.isComplete(tender.getDocumentChecklist())) {
+            return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of("success", false,
+                    "error", com.tenderpocket.utils.TenderDocumentChecklist.notCompleteMessage(tender.getDocumentChecklist())));
+        }
+
         // Concurrency safeguard: Verify tender is still at the approval request's stage
         String currentStage = tender.getCurrentStage() != null ? tender.getCurrentStage().toUpperCase() : "";
         boolean stageMatches = stage.equalsIgnoreCase(currentStage)

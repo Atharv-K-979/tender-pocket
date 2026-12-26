@@ -204,8 +204,12 @@ class TenderCorrectionServiceTest {
         assertEquals(850.0, tender.getTpcPurchasePrice());
         assertEquals(980.0, tender.getMisFinalPrice());
 
-        String seen = service.view("T1", EXEC, "exec1").toString();
+        // The view also holds times such as 2026-12-25T10:49:09.900123Z. They are taken out first: the digits
+        // of a time are not a price, and about 1 run in 15 had "850", "900" or "980" in one of them.
+        String seen = service.view("T1", EXEC, "exec1").toString()
+                .replaceAll("\\d{4}-\\d{2}-\\d{2}T[0-9:.]+Z?", "<time>");
         assertTrue(seen.contains("Price was corrected"));
+        assertTrue(seen.contains("<time>"), "the view is expected to hold times");
         for (String secret : List.of("850", "900", "980")) {
             assertFalse(seen.contains(secret), secret);
             logs.forEach(l -> assertFalse(l.getDetails().contains(secret), l.getDetails()));

@@ -219,6 +219,13 @@ public class Tender {
     @Column(name = "verification_status")
     private String verificationStatus = "None";
 
+    /**
+     * The general tender checklist the Tender Executive fills before document verification: a JSON object
+     * of document key to "Yes" or "No" (see TenderDocumentChecklist). Null until it is first saved.
+     */
+    @Column(name = "document_checklist", columnDefinition = "TEXT")
+    private String documentChecklist;
+
     @Column(name = "submission_status")
     private String submissionStatus = "None";
 
@@ -340,6 +347,9 @@ public class Tender {
 
     public String getVerificationStatus() { return verificationStatus; }
     public void setVerificationStatus(String verificationStatus) { this.verificationStatus = verificationStatus; }
+
+    public String getDocumentChecklist() { return documentChecklist; }
+    public void setDocumentChecklist(String documentChecklist) { this.documentChecklist = documentChecklist; }
 
     public String getSubmissionStatus() { return submissionStatus; }
     public void setSubmissionStatus(String submissionStatus) { this.submissionStatus = submissionStatus; }

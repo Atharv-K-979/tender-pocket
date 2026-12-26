@@ -692,6 +692,17 @@ public class WorkflowSyncService {
     }
 
     /**
+     * Why the documents of a tender cannot be approved yet, or null when they can: the Tender Executive
+     * has to mark every document of the general tender checklist as Yes or No first.
+     */
+    public String documentChecklistProblem(String tenderId) {
+        return tenderRepository.findById(tenderId)
+                .filter(tender -> !com.tenderpocket.utils.TenderDocumentChecklist.isComplete(tender.getDocumentChecklist()))
+                .map(tender -> com.tenderpocket.utils.TenderDocumentChecklist.notCompleteMessage(tender.getDocumentChecklist()))
+                .orElse(null);
+    }
+
+    /**
      * Step 5 Track B: Document Verification Approved
      */
     @Transactional

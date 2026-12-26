@@ -204,6 +204,7 @@ public class ApprovalControllerWorkflowTest {
 
         Tender tender = new Tender();
         tender.setId("T-DOC-1");
+        tender.setDocumentChecklist(com.tenderpocket.utils.TenderDocumentChecklist.allAnswered("Yes")); // filled by the Tender Executive first
         tender.setCurrentStage("TPC_PRICING");
         tender.setVerificationStatus("Pending");
 
@@ -235,6 +236,7 @@ public class ApprovalControllerWorkflowTest {
 
         Tender tender = new Tender();
         tender.setId("T-DOC-2");
+        tender.setDocumentChecklist(com.tenderpocket.utils.TenderDocumentChecklist.allAnswered("Yes")); // filled by the Tender Executive first
         tender.setCurrentStage("MIS_PRICING");
         tender.setVerificationStatus("Pending");
 
@@ -265,6 +267,7 @@ public class ApprovalControllerWorkflowTest {
 
         Tender tender = new Tender();
         tender.setId("T-DOC-3");
+        tender.setDocumentChecklist(com.tenderpocket.utils.TenderDocumentChecklist.allAnswered("Yes")); // filled by the Tender Executive first
         tender.setCurrentStage("DUAL_TRACK");
         tender.setPricingStatus("Approved");
         tender.setMisFinalPrice(250000.0);

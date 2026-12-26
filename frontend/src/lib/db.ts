@@ -361,6 +361,8 @@ export interface Tender {
   payment_status?: 'None' | 'Pending' | 'Approved' | 'Rejected' | 'Exempt';
   emd_status?: string | null;
   verification_status?: 'None' | 'Pending' | 'Approved' | 'Rejected';
+  /** The general tender checklist answers, JSON text of document key to "Yes" or "No" (see lib/documentChecklist.ts). */
+  document_checklist?: string | null;
   submission_status?: 'None' | 'Pending' | 'Approved' | 'Rejected';
   /** Steps reopened for correction, e.g. "EMD:CORRECTING,PRICING:RECHECK" (see lib/corrections.ts). */
   correction_steps?: string | null;

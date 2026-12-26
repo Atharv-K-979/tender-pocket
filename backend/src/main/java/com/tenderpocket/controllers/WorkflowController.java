@@ -1026,6 +1026,12 @@ public class WorkflowController {
             ResponseEntity<?> locked = submissionLocked(id);
             if (locked != null) return locked;
         }
+        // The Tender Executive fills the general tender checklist first; MIS verifies the documents after it.
+        if ("APPROVED".equals(action) && "DOC_VERIFICATION".equalsIgnoreCase(expectedStage)
+                && !com.tenderpocket.utils.TenderDocumentChecklist.isComplete(tender.getDocumentChecklist())) {
+            return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of("success", false,
+                    "error", com.tenderpocket.utils.TenderDocumentChecklist.notCompleteMessage(tender.getDocumentChecklist())));
+        }
 
         // Parse optional prices from review body
         Double reqTpcPrice = positivePrice(body.get("tpcPurchasePrice"));

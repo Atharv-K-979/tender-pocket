@@ -39,6 +39,8 @@ import WorkflowPipelineStepper from '@/app/components/WorkflowPipelineStepper';
 import TenderDiscussion from '@/app/components/TenderDiscussion';
 import TenderCancelPanel from '@/app/components/TenderCancelPanel';
 import StepCorrection from '@/app/components/StepCorrection';
+import DocumentChecklist from '@/app/components/DocumentChecklist';
+import { checklistCounts, isChecklistComplete, parseChecklist, type ChecklistAnswers } from '@/lib/documentChecklist';
 import TenderProductsEditor, {
   TenderProductRow,
   TenderProductsResponse,
@@ -175,6 +177,8 @@ export default function TenderDetailPage() {
   const [submittingTpcPrice, setSubmittingTpcPrice] = useState(false);
   const [submittingMisPrice, setSubmittingMisPrice] = useState(false);
   const [submittingDocDecision, setSubmittingDocDecision] = useState(false);
+  // The checklist answers on screen, saved or not: sent along when the documents are submitted for MIS audit.
+  const docChecklistRef = useRef<ChecklistAnswers>({});
   const [submittingSpecClearance, setSubmittingSpecClearance] = useState(false);
   const [submittingApproveClearance, setSubmittingApproveClearance] = useState(false);
   const [clearanceMode, setClearanceMode] = useState<'ALL COMPLY' | 'COMPLY WITH DEVIATIONS'>('ALL COMPLY');
@@ -877,6 +881,29 @@ export default function TenderDetailPage() {
       showToast('Network error while granting clearance. Please try again.', 'error');
     } finally {
       setSubmittingApproveClearance(false);
+    }
+  };
+
+  /** Saves the general tender checklist (Step 5 Track B). True when it was saved. */
+  const saveDocumentChecklist = async (answers: ChecklistAnswers): Promise<boolean> => {
+    if (!id || !selectedTender) return false;
+    try {
+      const response = await fetchWithAuth(`/api/tenders/${id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ document_checklist: answers })
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok || !data.success) {
+        showToast(data.error || 'Could not save the checklist.', 'error');
+        return false;
+      }
+      setSelectedTender(prev => prev ? { ...prev, document_checklist: JSON.stringify(answers) } : null);
+      showToast('Checklist saved.', 'success');
+      return true;
+    } catch {
+      showToast('Network error saving the checklist.', 'error');
+      return false;
     }
   };
 
@@ -5409,6 +5436,18 @@ export default function TenderDetailPage() {
                         </div>
                       </div>
 
+                      {/* General tender checklist: the Tender Executive marks every document Yes or No before
+                          the documents go to the MIS Team. Once it is complete and the documents are with MIS
+                          (or approved), it is read-only. */}
+                      <DocumentChecklist
+                        stored={selectedTender.document_checklist}
+                        canEdit={(currentUser?.role === 'Tender Executive' || currentUser?.role === 'Executive')
+                          && selectedTender.verification_status !== 'Approved'
+                          && !(selectedTender.verification_status === 'Pending' && isChecklistComplete(parseChecklist(selectedTender.document_checklist)))}
+                        onSave={saveDocumentChecklist}
+                        onAnswersChange={(answers) => { docChecklistRef.current = answers; }}
+                      />
+
                       {/* Assigned MIS Auditor & Submission Controls */}
                       {((currentUser?.role === 'Tender Executive' || currentUser?.role === 'Executive') && selectedTender.verification_status !== 'Approved' && selectedTender.verification_status !== 'Pending') && (
                         <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
@@ -5438,7 +5477,14 @@ export default function TenderDetailPage() {
                                 alert('Please select a Target MIS Team Auditor first.');
                                 return;
                               }
-                              updateTenderField({ verification_status: 'Pending', assigned_mis_member_docs: selectedMisMemberDocs, current_stage: 'DOC_VERIFICATION' });
+                              const notAnswered = checklistCounts(docChecklistRef.current);
+                              if (notAnswered.answered < notAnswered.total) {
+                                const message = `Mark every document in the Tender Checklist as Yes or No first. ${notAnswered.total - notAnswered.answered} of ${notAnswered.total} still not answered.`;
+                                showToast(message, 'error');
+                                alert(message);
+                                return;
+                              }
+                              updateTenderField({ document_checklist: JSON.stringify(docChecklistRef.current), verification_status: 'Pending', assigned_mis_member_docs: selectedMisMemberDocs, current_stage: 'DOC_VERIFICATION' });
                             }}
                           >
                             🚀 Submit All Path Documents for MIS Audit
@@ -5454,8 +5500,9 @@ export default function TenderDetailPage() {
                           <div style={{ display: 'flex', gap: '8px', background: 'rgba(245, 158, 11, 0.05)', padding: '10px', borderRadius: '6px', border: '1px solid rgba(245, 158, 11, 0.2)' }}>
                             <button
                               className="btn btn-primary"
-                              disabled={submittingDocDecision}
-                              style={{ flex: 1, background: 'var(--accent-green)', borderColor: 'var(--accent-green)', padding: '8px 12px', fontSize: '12px', justifyContent: 'center' }}
+                              disabled={submittingDocDecision || !isChecklistComplete(parseChecklist(selectedTender.document_checklist))}
+                              title={isChecklistComplete(parseChecklist(selectedTender.document_checklist)) ? undefined : 'The Tender Executive has to complete the Tender Checklist first.'}
+                              style={{ flex: 1, background: 'var(--accent-green)', borderColor: 'var(--accent-green)', padding: '8px 12px', fontSize: '12px', justifyContent: 'center', opacity: isChecklistComplete(parseChecklist(selectedTender.document_checklist)) ? 1 : 0.6 }}
                               onClick={async () => {
                                 setSubmittingDocDecision(true);
                                 try {
@@ -5479,7 +5526,7 @@ export default function TenderDetailPage() {
                                 }
                               }}
                             >
-                              {submittingDocDecision ? 'Saving...' : '✅ Approve Docs'}
+                              {submittingDocDecision ? 'Saving...' : isChecklistComplete(parseChecklist(selectedTender.document_checklist)) ? '✅ Approve Docs' : '⏳ Checklist not filled yet'}
                             </button>
                             <button
                               className="btn btn-secondary"
