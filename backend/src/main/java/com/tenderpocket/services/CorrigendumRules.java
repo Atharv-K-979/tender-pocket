@@ -6,7 +6,9 @@ import com.tenderpocket.notifications.PendingWorkResolver;
 import com.tenderpocket.utils.TenderDateSort;
 
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.List;
@@ -46,6 +48,21 @@ public final class CorrigendumRules {
     static boolean isPast(Tender t, Instant now) {
         Instant due = CorrectionRules.dueAt(t);
         return due != null && !now.isBefore(due);
+    }
+
+    /**
+     * Published on a day before the tender's start date, so the tender already includes it. The same day, or a
+     * tender without a readable start date, does not count as earlier.
+     */
+    static boolean isBeforeStart(String publishedAt, Tender t) {
+        long start = TenderDateSort.key(t.getStartDate());
+        if (start == TenderDateSort.UNKNOWN) start = TenderDateSort.key(t.getPublishDate());
+        long published = TenderDateSort.key(publishedAt);
+        return start != TenderDateSort.UNKNOWN && published != TenderDateSort.UNKNOWN && day(published).isBefore(day(start));
+    }
+
+    private static LocalDate day(long key) {
+        return Instant.ofEpochMilli(key).atZone(ZoneId.of("Asia/Kolkata")).toLocalDate();
     }
 
     /** The date is readable and later than the stored one (or nothing readable is stored). */

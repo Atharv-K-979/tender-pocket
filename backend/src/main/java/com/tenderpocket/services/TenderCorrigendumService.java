@@ -93,7 +93,7 @@ public class TenderCorrigendumService {
         out.put("whyNotReopen", whyNot);
         // "Continue" can still be turned into a reopen, as long as nobody reopened it for the newest corrigendum.
         out.put("canReopenLater", decides && asked && whyNot == null && !waiting && request == null
-                && !all.isEmpty() && TenderCorrigendum.CONTINUED.equals(all.get(0).getStatus()));
+                && newestAsked(all).map(c -> TenderCorrigendum.CONTINUED.equals(c.getStatus())).orElse(false));
         out.put("canRequest", !decides && asked && whyNot == null && request == null && mayBeRequested(all)
                 && TenderCancelService.mayRequest(t, role, username));
         out.put("canAdd", decides && !skipped);
@@ -168,7 +168,7 @@ public class TenderCorrigendumService {
             if (request == null && PendingWorkResolver.assignedExecutive(t).isEmpty()) continue;
             List<TenderCorrigendum> shown = waiting.get(id);
             // A request made after "Continue without change": nothing waits, so the newest corrigendum is shown.
-            if (shown == null) shown = corrigendumRepository.findByTenderIdOrderByPublishedAtDescIdDesc(id).stream().limit(1).toList();
+            if (shown == null) shown = newestAsked(corrigendumRepository.findByTenderIdOrderByPublishedAtDescIdDesc(id)).stream().toList();
             Map<String, Object> m = new LinkedHashMap<>();
             m.put("tenderId", id);
             m.put("tenderTitle", t.getProductNameAsPerTender() != null && !t.getProductNameAsPerTender().isBlank()
@@ -279,7 +279,12 @@ public class TenderCorrigendumService {
 
     /** Asked for the newest corrigendum, unless the tender was already reopened for it. */
     private static boolean mayBeRequested(List<TenderCorrigendum> newestFirst) {
-        return !newestFirst.isEmpty() && !TenderCorrigendum.REOPENED.equals(newestFirst.get(0).getStatus());
+        return newestAsked(newestFirst).map(c -> !TenderCorrigendum.REOPENED.equals(c.getStatus())).orElse(false);
+    }
+
+    /** The newest corrigendum somebody is or was asked about. */
+    private static Optional<TenderCorrigendum> newestAsked(List<TenderCorrigendum> newestFirst) {
+        return newestFirst.stream().filter(c -> !c.isEarlier()).findFirst();
     }
 
     // ── Added by hand ────────────────────────────────────────────────────────
@@ -407,7 +412,8 @@ public class TenderCorrigendumService {
                     c.setFileUrl(e.documentPath().startsWith("http") ? e.documentPath() : gemBaseUrl + e.documentPath());
                     if (document != null) attach(c, document);
                 }
-                alreadyAddedByHand(c, stored);
+                if (CorrigendumRules.isBeforeStart(e.publishedAt(), t)) c.setStatus(TenderCorrigendum.EARLIER);
+                else alreadyAddedByHand(c, stored);
                 added.add(corrigendumRepository.save(c));
             }
             if (e.endDate() != null) end = e.endDate();

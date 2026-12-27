@@ -3,7 +3,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ChevronRight, FileText, FileWarning, Loader2, Plus, RotateCcw, Send, X } from 'lucide-react';
 import { formatWhen, timeLeft } from '@/lib/corrections';
-import { formatPublished, type CorrigendaView, type Corrigendum, type CorrigendumRequest, type WaitingCorrigendum } from '@/lib/corrigenda';
+import { formatPublished, newestAsked, type CorrigendaView, type Corrigendum, type CorrigendumRequest, type WaitingCorrigendum } from '@/lib/corrigenda';
 
 /**
  * A corrigendum on the tender page: the popup in which MIS Team or Admin must choose "Reopen from step 1" or
@@ -137,7 +137,8 @@ export function CorrigendumAlert({ tenderId, view, fetchWithAuth, showToast, get
 
   const waiting = view ? view.corrigenda.filter(c => c.status === 'WAITING') : [];
   // A request made after "Continue without change" is about the newest corrigendum.
-  const shown = waiting.length > 0 ? waiting : view?.request ? view.corrigenda.slice(0, 1) : [];
+  const asked = view?.request ? newestAsked(view.corrigenda) : undefined;
+  const shown = waiting.length > 0 ? waiting : asked ? [asked] : [];
   const seenKey = `corrigendum-seen:${username || ''}:${tenderId}`;
   const seenValue = waiting.map(c => c.id).join(',');
   const decides = Boolean(view?.canDecide);
@@ -284,7 +285,8 @@ export function CorrigendumAlert({ tenderId, view, fetchWithAuth, showToast, get
 const STATUS: Record<Corrigendum['status'], { label: string; color: string }> = {
   WAITING: { label: 'Waiting for a decision', color: AMBER },
   REOPENED: { label: 'Reopened from step 1', color: '#f97316' },
-  CONTINUED: { label: 'Continued without change', color: '#10b981' }
+  CONTINUED: { label: 'Continued without change', color: '#10b981' },
+  EARLIER: { label: 'Published before this tender started', color: '#94a3b8' }
 };
 
 /** The Corrigendum section: every corrigendum, newest first, with what was decided and checked. */
@@ -351,7 +353,7 @@ export function CorrigendumSection({ tenderId, view, fetchWithAuth, showToast, g
           style={{ ...buttonStyle, alignSelf: 'flex-start', fontSize: '12px', padding: '7px 14px', color: '#f97316', borderColor: 'rgba(249, 115, 22, 0.45)' }}
           onClick={() => {
             if (window.confirm('Reopen this tender from step 1 after all? Every finished step is checked again; nothing that was entered is cleared.')) {
-              send('REOPEN', tenderId, '/decide', { decision: 'REOPEN', ids: [view.corrigenda[0].id] });
+              send('REOPEN', tenderId, '/decide', { decision: 'REOPEN', ids: [newestAsked(view.corrigenda)!.id] });
             }
           }}
         >

@@ -11,7 +11,8 @@ export interface Corrigendum {
   documentUrl: string | null;
   addedBy: string | null;
   foundAt: string | null;
-  status: 'WAITING' | 'REOPENED' | 'CONTINUED';
+  /** EARLIER: published before the tender started, so it is only listed. */
+  status: 'WAITING' | 'REOPENED' | 'CONTINUED' | 'EARLIER';
   decidedBy: string | null;
   decidedRole: string | null;
   decidedAt: string | null;
@@ -57,6 +58,11 @@ export interface WaitingCorrigendum {
   corrigenda: Corrigendum[];
   request: CorrigendumRequest | null;
   whyNotReopen: string | null;
+}
+
+/** The newest corrigendum somebody is or was asked about. */
+export function newestAsked(newestFirst: Corrigendum[]): Corrigendum | undefined {
+  return newestFirst.find(c => c.status !== 'EARLIER');
 }
 
 const NOBODY = ['', 'unassigned', 'not assigned', 'n/a', 'none', 'null', '-'];

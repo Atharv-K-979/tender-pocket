@@ -18,6 +18,8 @@ public class TenderCorrigendum {
     public static final String WAITING = "WAITING";
     public static final String REOPENED = "REOPENED";
     public static final String CONTINUED = "CONTINUED";
+    /** Published before the tender started: only listed, nobody is asked. */
+    public static final String EARLIER = "EARLIER";
 
     public static final String GEM = "GEM";
     public static final String MANUAL = "MANUAL";
@@ -99,6 +101,8 @@ public class TenderCorrigendum {
     private Long decisionId;
 
     public boolean isWaiting() { return WAITING.equals(status); }
+
+    public boolean isEarlier() { return EARLIER.equals(status); }
 
     /** The corrigendum has a document, whether or not it could be downloaded. */
     public boolean hasDocument() { return fileName != null || fileUrl != null; }

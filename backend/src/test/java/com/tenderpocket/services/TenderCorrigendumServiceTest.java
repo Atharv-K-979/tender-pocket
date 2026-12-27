@@ -202,6 +202,42 @@ class TenderCorrigendumServiceTest {
         assertTrue(CorrigendumRules.changes(corrigenda.get(0)).contains("Quantity shown on GeM: 350"));
     }
 
+    @Test
+    void oneFromBeforeTheTenderStartedIsOnlyListed() {
+        tender.setStartDate(day(-2) + " 09:00:00");
+        fromGem(Map.of(), null, extension("10", day(-60) + " 10:00:00", day(-40) + " 18:00:00"));
+        assertEquals(TenderCorrigendum.EARLIER, corrigenda.get(0).getStatus());
+        assertNull(tender.getCorrigendumState());
+        assertNull(correctionService.submissionLock("T1"));
+        Map<String, Object> view = service.view("T1", MIS, "mis1");
+        assertEquals(1, ((List<?>) view.get("corrigenda")).size());
+        for (String key : List.of("waiting", "canDecide", "canReopenLater")) assertEquals(Boolean.FALSE, view.get(key), key);
+        assertEquals(Boolean.FALSE, service.view("T1", EXEC, "exec1").get("canRequest"));
+        assertEquals(409, refused(() -> service.request("T1", "please", EXEC, "exec1")));
+        assertEquals(409, refused(() -> service.decide("T1", true, ids(), MIS, "mis1")));
+    }
+
+    @Test
+    void onlyTheNewOneIsAskedAboutWhenOldOnesAreFoundWithIt() {
+        tender.setStartDate(day(-2) + " 09:00:00");
+        fromGem(Map.of(), null, extension("10", day(-60) + " 10:00:00", day(-40) + " 18:00:00"), extension("12", day(0) + " 12:00:00", NEW_END));
+        assertEquals(List.of("EARLIER", "WAITING"), corrigenda.stream().map(TenderCorrigendum::getStatus).toList());
+        assertEquals("WAITING", tender.getCorrigendumState());
+        service.decide("T1", true, ids(), MIS, "mis1");
+        assertEquals(List.of("EARLIER", "REOPENED"), corrigenda.stream().map(TenderCorrigendum::getStatus).toList());
+    }
+
+    @Test
+    void whenTheStartIsNotKnownOrOnTheSameDayItIsAskedAbout() {
+        tender.setStartDate(day(0) + " 15:00:00");
+        arrives();
+        assertEquals("WAITING", tender.getCorrigendumState());
+        assertFalse(CorrigendumRules.isBeforeStart(day(-60) + " 10:00:00", new Tender()));
+        Tender published = new Tender();
+        published.setPublishDate(day(-2));
+        assertTrue(CorrigendumRules.isBeforeStart(day(-3) + " 23:00:00", published));
+    }
+
     // ── Continue without change ──────────────────────────────────────────────
 
     @Test
