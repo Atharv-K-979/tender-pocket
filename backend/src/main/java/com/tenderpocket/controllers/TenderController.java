@@ -98,6 +98,9 @@ public class TenderController {
     @Autowired(required = false)
     private WorkflowSyncService workflowSyncService;
 
+    @jakarta.persistence.PersistenceContext
+    private jakarta.persistence.EntityManager entityManager;
+
     public void setProductCatalogueService(com.tenderpocket.services.ProductCatalogueService productCatalogueService) {
         this.productCatalogueService = productCatalogueService;
     }
@@ -1477,8 +1480,10 @@ public class TenderController {
         doc.put("local_path", "/documents/" + id + "/" + fileName);
         doc.put("created_date", LocalDate.now().toString());
         doc.put("uploaded_by", username);
-        docsList.add(doc);
         try {
+            tender = latest(tender);
+            docsList = readDocsList(tender);
+            docsList.add(doc);
             tender.setDownloadedDocs(mapper.writeValueAsString(docsList));
         } catch (Exception e) {
             return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body(Map.of("success", false,
@@ -1791,8 +1796,10 @@ public class TenderController {
             doc.put("source", "brochure");
             added.add(doc);
         }
-        docsList.addAll(added);
         try {
+            tender = latest(tender);
+            docsList = readDocsList(tender);
+            docsList.addAll(added);
             tender.setDownloadedDocs(mapper.writeValueAsString(docsList));
         } catch (Exception e) {
             for (String s : stored) deleteStoredDocument(id, s);
@@ -1879,6 +1886,19 @@ public class TenderController {
             } catch (Exception e) {
                 return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body(Map.of("success", false,
                         "error", "Failed to save '" + u.originalName() + "': " + e.getMessage()));
+            }
+            try {
+                tender = latest(tender);
+                docsList = readDocsList(tender);
+            } catch (Exception e) {
+                deleteStoredDocument(id, newFileName);
+                return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of("success", false,
+                        "error", "This tender's document list could not be read, so the change was stopped to avoid losing it."));
+            }
+            doc = docsList.stream().filter(d -> oldFileName.equalsIgnoreCase(String.valueOf(d.get("filename")))).findFirst().orElse(null);
+            if (doc == null) {
+                deleteStoredDocument(id, newFileName);
+                return ResponseEntity.status(HttpStatus.NOT_FOUND).body(Map.of("success", false, "error", "Brochure document not found."));
             }
             doc.put("filename", newFileName);
             doc.put("local_path", "/documents/" + id + "/" + newFileName + "?v=" + System.currentTimeMillis());
@@ -2808,6 +2828,7 @@ public class TenderController {
                     Map.of("name", "Generated Bid Documents (PDF)", "filename", pdfFileName, "local_path", pdfDownloadUrl, "created_date", createdDate),
                     Map.of("name", "Generated Bid Documents (Word DOCX)", "filename", docFileName, "local_path", docDownloadUrl, "created_date", createdDate)
             );
+            tender = latest(tender);
             tender.setDownloadedDocs(appendOrUpdateDownloadedDocs(tender.getDownloadedDocs(), newDocs));
             boolean emdExempt = (tender.getEmd() != null && tender.getEmd() == 0.0)
                     || Boolean.FALSE.equals(tender.getEmdApplicable())
@@ -3090,16 +3111,7 @@ public class TenderController {
             complianceProgressService.update(id, "UPLOADED",
                     "Upload saved. Inspecting " + originalFilename + ".", 3, 0, 0, 0);
 
-            // Save offeredModel on Tender entity if passed
-            if (offeredModel != null && !offeredModel.trim().isEmpty()) {
-                tender.setOfferedModel(offeredModel.trim());
-            }
-            if (effectiveSelectedModelId != null) {
-                tender.setSelectedModelId(effectiveSelectedModelId);
-            }
-            if (effectiveScheduleModels != null && !effectiveScheduleModels.isBlank()) {
-                tender.setScheduleProductModels(effectiveScheduleModels);
-            }
+            setOfferedModels(tender, offeredModel, effectiveSelectedModelId, effectiveScheduleModels);
 
             // 2. Build data map for header & reference details
             Map<String, String> data = new java.util.HashMap<>();
@@ -3170,7 +3182,8 @@ public class TenderController {
 
             if (AISpecificationIntelligenceService.isCompletedEmpty(extractedClauses)) {
                 String message = "No products found with applicable compliance requirements.";
-                if (correcting) tender = latestForCorrection(tender);
+                tender = latest(tender);
+                setOfferedModels(tender, offeredModel, effectiveSelectedModelId, effectiveScheduleModels);
                 tender.setDownloadedDocs(appendOrUpdateDownloadedDocs(tender.getDownloadedDocs(),
                         List.of(Map.of("name", "Uploaded Input (" + originalFilename + ")", "filename", savedFilename,
                                 "local_path", inputDownloadUrl, "created_date", LocalDate.now().toString()))));
@@ -3262,8 +3275,9 @@ public class TenderController {
             }
             conversionMetrics.endRendering();
 
+            tender = latest(tender);
+            setOfferedModels(tender, offeredModel, effectiveSelectedModelId, effectiveScheduleModels);
             if (correcting) {
-                tender = latestForCorrection(tender);
                 tender.setDownloadedDocs(appendOrUpdateDownloadedDocs(withoutClearanceMarks(tender.getDownloadedDocs()), newDocs));
             } else {
                 tender.setDownloadedDocs(appendOrUpdateDownloadedDocs(tender.getDownloadedDocs(), newDocs));
@@ -3325,13 +3339,22 @@ public class TenderController {
         }
     }
 
-    /** The tender as it is now: other steps may have been corrected while the specification was generated. */
-    private Tender latestForCorrection(Tender edited) {
-        Tender latest = tenderRepository.findById(edited.getId()).orElse(edited);
-        latest.setOfferedModel(edited.getOfferedModel());
-        latest.setSelectedModelId(edited.getSelectedModelId());
-        latest.setScheduleProductModels(edited.getScheduleProductModels());
-        return latest;
+    /**
+     * The tender as it is now. Called after slow work (generating, uploading) and before saving, so that a
+     * corrigendum or another user's change of the meantime is not overwritten with the older copy.
+     */
+    private Tender latest(Tender tender) {
+        if (entityManager != null && entityManager.contains(tender)) {
+            entityManager.refresh(tender, jakarta.persistence.LockModeType.PESSIMISTIC_WRITE);
+            return tender;
+        }
+        return tenderRepository.findById(tender.getId()).orElse(tender);
+    }
+
+    private static void setOfferedModels(Tender tender, String offeredModel, Long selectedModelId, String scheduleModels) {
+        if (offeredModel != null && !offeredModel.trim().isEmpty()) tender.setOfferedModel(offeredModel.trim());
+        if (selectedModelId != null) tender.setSelectedModelId(selectedModelId);
+        if (scheduleModels != null && !scheduleModels.isBlank()) tender.setScheduleProductModels(scheduleModels);
     }
 
     /** A sheet generated again is no longer the file the Clearance Team uploaded. */
@@ -3529,6 +3552,7 @@ public class TenderController {
                     Map.of("name", "Technical Specification Sheet (PDF)", "filename", pdfFileName, "local_path", pdfDownloadUrl, "created_date", createdDate),
                     Map.of("name", "Technical Specification Sheet (Word DOCX)", "filename", docFileName, "local_path", docDownloadUrl, "created_date", createdDate)
             );
+            tender = latest(tender);
             tender.setDownloadedDocs(appendOrUpdateDownloadedDocs(tender.getDownloadedDocs(), newDocs));
             tenderRepository.save(tender);
 
@@ -3926,6 +3950,7 @@ public class TenderController {
             persistDocument(id, fileName, bytes, file.getContentType() != null ? file.getContentType() : "application/pdf");
 
             String docPath = "/documents/" + id + "/" + fileName;
+            tender = latest(tender);
             tender.setEmdReceiptDocPath(docPath);
             tender.setEmdReceiptConfidential(true);
             tenderRepository.save(tender);

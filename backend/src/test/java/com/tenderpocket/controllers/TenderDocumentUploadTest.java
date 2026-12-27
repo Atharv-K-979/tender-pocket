@@ -115,6 +115,25 @@ public class TenderDocumentUploadTest {
     }
 
     @Test
+    void aChangeMadeWhileUploadingIsKept() throws Exception {
+        loginAs("misteam", "MIS Team");
+        tender.setDueDate("2027-01-04 13:00:00");
+        Tender now = new Tender();
+        org.springframework.beans.BeanUtils.copyProperties(tender, now);
+        now.setDueDate("2027-01-13 13:00:00");
+        now.setDownloadedDocs("[{\"name\":\"Brochure\",\"filename\":\"brochure.pdf\"}]");
+        when(tenderRepository.findById("T-UP-1")).thenReturn(Optional.of(tender), Optional.of(now));
+        when(objectStorageService.isRemote()).thenReturn(true);
+
+        ResponseEntity<?> response = tenderController.uploadTenderDocument("T-UP-1", pdf("spec.pdf"));
+
+        assertEquals(HttpStatus.OK, response.getStatusCode(), "Response: " + response.getBody());
+        verify(tenderRepository).save(now);
+        assertEquals("2027-01-13 13:00:00", now.getDueDate());
+        assertTrue(now.getDownloadedDocs().contains("brochure.pdf") && now.getDownloadedDocs().contains("spec.pdf"));
+    }
+
+    @Test
     void fileNamesAreMadeSafe() throws Exception {
         loginAs("misteam", "MIS Team");
         when(tenderRepository.findById("T-UP-1")).thenReturn(Optional.of(tender));
