@@ -53,7 +53,7 @@ import TenderProductsEditor, {
 import { areBidDocsGenerated, hasWorkingPathSaved, isBrochurePending, isBrochureUploaded } from '@/lib/tenderStatus';
 import { listDocumentVersions, type GeneratedDocKind } from '@/lib/documentVersions';
 import { classifyByRefNo, getClassificationDisplay, getClassificationLabel, getSourceBadgeLabel, getSourcePortalLabel } from '@/lib/tenderClassification';
-import type { CorrectionStepName, CorrectionsView } from '@/lib/corrections';
+import { isDocumentCheckReopened, type CorrectionStepName, type CorrectionsView } from '@/lib/corrections';
 import { CorrigendumAlert, CorrigendumSection } from '@/app/components/Corrigendum';
 import type { CorrigendaView } from '@/lib/corrigenda';
 import { fetchJsonWithEtag, getTenderSummary } from '@/lib/clientCache';
@@ -5438,12 +5438,13 @@ export default function TenderDetailPage() {
 
                       {/* General tender checklist: the Tender Executive marks every document Yes or No before
                           the documents go to the MIS Team. Once it is complete and the documents are with MIS
-                          (or approved), it is read-only. */}
+                          (or approved), it is read-only, except while the document check is reopened. */}
                       <DocumentChecklist
                         stored={selectedTender.document_checklist}
                         canEdit={(currentUser?.role === 'Tender Executive' || currentUser?.role === 'Executive')
-                          && selectedTender.verification_status !== 'Approved'
-                          && !(selectedTender.verification_status === 'Pending' && isChecklistComplete(parseChecklist(selectedTender.document_checklist)))}
+                          && (isDocumentCheckReopened(selectedTender)
+                            || (selectedTender.verification_status !== 'Approved'
+                              && !(selectedTender.verification_status === 'Pending' && isChecklistComplete(parseChecklist(selectedTender.document_checklist)))))}
                         onSave={saveDocumentChecklist}
                         onAnswersChange={(answers) => { docChecklistRef.current = answers; }}
                       />

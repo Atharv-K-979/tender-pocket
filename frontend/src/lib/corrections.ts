@@ -104,6 +104,12 @@ export function correctionCircles(tender: { correction_steps?: string | null } |
   return circles;
 }
 
+/** MIS has to check the documents again, or the executive prepares them again while they are with MIS. */
+export function isDocumentCheckReopened(tender: { correction_steps?: string | null; verification_status?: string | null }): boolean {
+  const steps = tender.correction_steps || '';
+  return steps.includes('DOC_CHECK:') || (steps.includes('BID_DOCS:') && tender.verification_status === 'Pending');
+}
+
 /** "5 days 3 hours", or "" when the due date is unknown or has passed. */
 export function timeLeft(dueAt: string | null | undefined): string {
   if (!dueAt) return '';

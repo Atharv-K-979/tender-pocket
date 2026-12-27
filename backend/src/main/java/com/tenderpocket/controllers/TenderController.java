@@ -2020,7 +2020,9 @@ public class TenderController {
             boolean locked = "Approved".equals(tender.getVerificationStatus())
                     || ("Pending".equals(tender.getVerificationStatus())
                         && com.tenderpocket.utils.TenderDocumentChecklist.isComplete(tender.getDocumentChecklist()));
-            if (locked) {
+            // After a reopen it can be corrected until MIS confirms the documents again.
+            boolean reopened = locked && isDocumentCheckReopened(tender);
+            if (locked && !reopened) {
                 return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of("success", false,
                         "error", "The document checklist cannot be changed while the documents are with the MIS Team or after they are approved."));
             }
@@ -2029,6 +2031,11 @@ public class TenderController {
                         body.containsKey("document_checklist") ? body.get("document_checklist") : body.get("documentChecklist"));
             } catch (IllegalArgumentException e) {
                 return ResponseEntity.badRequest().body(Map.of("success", false, "error", e.getMessage()));
+            }
+            // MIS already has or approved these documents, so no answer may go missing.
+            if (reopened && !com.tenderpocket.utils.TenderDocumentChecklist.isComplete(newDocumentChecklist)) {
+                return ResponseEntity.badRequest().body(Map.of("success", false,
+                        "error", com.tenderpocket.utils.TenderDocumentChecklist.notCompleteMessage(newDocumentChecklist)));
             }
         }
         if ("Approved".equals(requestedVerStatus) && !com.tenderpocket.utils.TenderDocumentChecklist.isComplete(tender.getDocumentChecklist())) {
@@ -2878,6 +2885,12 @@ public class TenderController {
         if (tender == null || tender.getDownloadedDocs() == null) return false;
         String docs = tender.getDownloadedDocs().toLowerCase();
         return docs.contains("technical specification") || docs.contains("tech_spec") || docs.contains("uploaded pdf");
+    }
+
+    /** MIS has to check the documents again, or the executive prepares them again while they are with MIS. */
+    private static boolean isDocumentCheckReopened(Tender tender) {
+        String steps = Objects.toString(tender.getCorrectionSteps(), "");
+        return steps.contains("DOC_CHECK:") || (steps.contains("BID_DOCS:") && "Pending".equals(tender.getVerificationStatus()));
     }
 
     private boolean isBidDocsProvided(Tender tender) {

@@ -1943,6 +1943,28 @@ public class TenderControllerTest {
         assertEquals("No", com.tenderpocket.utils.TenderDocumentChecklist.answers(tender1.getDocumentChecklist()).get("others"));
     }
 
+    private HttpStatus saveChecklist(String verification, String correctionSteps, int answered) {
+        authenticate("exec1", "Tender Executive");
+        tender1.setDocumentChecklist(com.tenderpocket.utils.TenderDocumentChecklist.allAnswered("Yes"));
+        tender1.setVerificationStatus(verification);
+        tender1.setCorrectionSteps(correctionSteps);
+        Map<String, Object> body = new HashMap<>();
+        body.put("document_checklist", checklistAnswers("No", answered));
+        return (HttpStatus) tenderController.updateTender("Tender Executive", "exec1", "T1", body).getStatusCode();
+    }
+
+    @Test
+    void theChecklistOpensAgainWhileTheDocumentCheckIsReopened() {
+        assertEquals(HttpStatus.CONFLICT, saveChecklist("Approved", null, 43));
+        assertEquals(HttpStatus.CONFLICT, saveChecklist("Pending", null, 43));
+        assertEquals(HttpStatus.CONFLICT, saveChecklist("Approved", "BID_DOCS:CORRECTING", 43), "MIS would not look at it again if this is cancelled");
+        assertEquals(HttpStatus.OK, saveChecklist("Approved", "ASSIGNMENT:RECHECK,DOC_CHECK:QUEUED", 43));
+        assertEquals("No", com.tenderpocket.utils.TenderDocumentChecklist.answers(tender1.getDocumentChecklist()).get("others"));
+        assertEquals("Approved", tender1.getVerificationStatus());
+        assertEquals(HttpStatus.OK, saveChecklist("Pending", "BID_DOCS:RECHECK", 43));
+        assertEquals(HttpStatus.BAD_REQUEST, saveChecklist("Approved", "DOC_CHECK:RECHECK", 42), "no answer may go missing");
+    }
+
     @Test
     void aLongActivityLogLineIsCutAndTheStageIsLoggedOnce() {
         authenticate("exec1", "Tender Executive");
