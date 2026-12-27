@@ -656,9 +656,22 @@ export async function POST(
       version: String(bidVersion)
     };
 
+    // The document list as it is now: a file may have been uploaded while the package was generated.
+    let latestTender: any = tender;
+    try {
+      const headers: Record<string, string> = { 'Accept': 'application/json' };
+      const authH = request.headers.get('authorization');
+      if (authH) headers['authorization'] = authH;
+      const res = await fetch(`${backendUrl}/api/tenders/${encodeURIComponent(id)}`, { headers, cache: 'no-store' });
+      if (res.ok) {
+        const data = await res.json();
+        latestTender = data.tender || data;
+      }
+    } catch (_) {}
+
     let currentDocs = [];
     try {
-      const rawDocs = tender.downloaded_docs || tender.downloadedDocs || '[]';
+      const rawDocs = latestTender.downloaded_docs || latestTender.downloadedDocs || '[]';
       currentDocs = typeof rawDocs === 'string' ? JSON.parse(rawDocs) : (Array.isArray(rawDocs) ? rawDocs : []);
       if (!Array.isArray(currentDocs)) currentDocs = [];
     } catch (e) {
