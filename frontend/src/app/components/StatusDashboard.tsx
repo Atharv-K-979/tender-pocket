@@ -37,7 +37,7 @@ import {
   Ban
 } from 'lucide-react';
 import { Tender } from '@/lib/db';
-import { PIPELINE_STEPS, resolveTenderStageDetails } from '@/lib/tenderStatus';
+import { PIPELINE_STEPS, resolveTenderStageDetails, shownStage } from '@/lib/tenderStatus';
 import { getClassificationDisplay, getSourceBadgeLabel } from '@/lib/tenderClassification';
 import { fetchJsonWithEtag, peekCachedJson } from '@/lib/clientCache';
 
@@ -832,6 +832,7 @@ export default function StatusDashboard({
                   tender.payment_status === 'Exempt' ||
                   tender.emd_status === 'EXEMPT_SKIPPED'
                 );
+                const shown = shownStage(tender, stage);
 
                 return (
                   <div
@@ -940,12 +941,12 @@ export default function StatusDashboard({
                             fontWeight: '700',
                             padding: '3px 10px',
                             borderRadius: '12px',
-                            backgroundColor: stage.badgeBg,
-                            color: stage.statusColor,
-                            border: `1px solid ${stage.badgeBorder}`
+                            backgroundColor: shown.badgeBg,
+                            color: shown.statusColor,
+                            border: `1px solid ${shown.badgeBorder}`
                           }}
                         >
-                          {stage.stageName}
+                          {shown.stageName}
                         </span>
 
                         {/* Organization Tender ID */}
@@ -1178,10 +1179,10 @@ export default function StatusDashboard({
                     }}>
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
                         <span style={{ fontSize: '11px', fontWeight: '700', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.5px' }}>
-                          Current Workflow Stage: <strong style={{ color: stage.statusColor }}>{stage.stageName}</strong>
+                          Current Workflow Stage: <strong style={{ color: shown.statusColor }}>{shown.stageName}</strong>
                         </span>
                         <span style={{ fontSize: '11px', fontWeight: '700', color: 'var(--text-secondary)' }}>
-                          {stage.progressPercent}% Complete
+                          {shown.progressPercent}% Complete
                         </span>
                       </div>
 
@@ -1192,7 +1193,7 @@ export default function StatusDashboard({
                           position: 'absolute',
                           top: '12px',
                           left: '16px',
-                          width: `${stage.progressPercent}%`,
+                          width: `${shown.progressPercent}%`,
                           height: '2px',
                           backgroundColor: stage.isWon ? '#10b981' : stage.isLost ? '#ef4444' : 'var(--primary)',
                           zIndex: 0,
@@ -1201,7 +1202,7 @@ export default function StatusDashboard({
 
                         {PIPELINE_STEPS.map((step, idx) => {
                           const isDone = stage.stepCompleted[idx];
-                          const isCurrent = stage.currentStepIndex === idx && !stage.isWon && !stage.isLost;
+                          const isCurrent = shown.currentStepIndex === idx && !stage.isWon && !stage.isLost;
                           return (
                             <div key={step.num} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', zIndex: 1, minWidth: '44px' }}>
                               <div style={{

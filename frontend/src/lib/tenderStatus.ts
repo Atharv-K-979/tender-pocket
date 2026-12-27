@@ -14,6 +14,8 @@
  * existed have no brochure_status.
  */
 
+import { CORRECTION_LOOK, correctionCircles } from './corrections';
+
 export * from './tenderClassification';
 
 export function getTodayISTString(): string {
@@ -138,6 +140,26 @@ export function areBidDocsGenerated(tender: any): boolean {
   if (hasWorkingPathSaved(tender)) return true;
   const docs = `${tender.downloaded_docs || ''} ${tender.downloadedDocs || ''}`;
   return /bid_documents_/i.test(docs) || /generated bid documents/i.test(docs);
+}
+
+type ShownStage = Pick<TenderStageDetails, 'stageName' | 'shortStage' | 'statusColor' | 'badgeBg' | 'badgeBorder' | 'currentStepIndex' | 'progressPercent'>;
+
+/** The stage as the pages show it: after a reopen it is the earliest step that is still open, not the stage reached before. */
+export function shownStage(tender: { correction_steps?: string | null }, stage: TenderStageDetails): ShownStage {
+  if (stage.isWon || stage.isLost || stage.isDeclined) return stage;
+  const circles = correctionCircles(tender);
+  const step = PIPELINE_STEPS.find(s => circles.has(s.num) && s.num <= stage.stageNumber);
+  if (!step) return stage;
+  const look = CORRECTION_LOOK[circles.get(step.num)!];
+  return {
+    stageName: `Step ${step.num}: ${step.name}`,
+    shortStage: look.label,
+    statusColor: look.color,
+    badgeBg: `${look.color}1f`,
+    badgeBorder: `${look.color}4d`,
+    currentStepIndex: step.num - 1,
+    progressPercent: [7, 15, 35, 45, 68, 85, 90][step.num - 1]
+  };
 }
 
 /**

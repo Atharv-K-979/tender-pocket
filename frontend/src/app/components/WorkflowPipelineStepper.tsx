@@ -2,7 +2,7 @@
 
 import React from 'react';
 import { Tender } from '@/lib/db';
-import { PIPELINE_STEPS, isBrochurePending, isBrochureUploaded, resolveTenderStageDetails } from '@/lib/tenderStatus';
+import { PIPELINE_STEPS, isBrochurePending, isBrochureUploaded, resolveTenderStageDetails, shownStage } from '@/lib/tenderStatus';
 import { CORRECTION_LOOK, correctionCircles } from '@/lib/corrections';
 import { corrigendumMark } from '@/lib/corrigenda';
 import { AlertCircle, Clock, CheckCircle2, ShieldCheck, Calculator, Lock } from 'lucide-react';
@@ -23,6 +23,7 @@ export default function WorkflowPipelineStepper({
   onActionClick
 }: WorkflowPipelineStepperProps) {
   const stage = resolveTenderStageDetails(tender, currentUser?.role);
+  const shown = shownStage(tender, stage);
   // The brochure runs alongside the pipeline, so it is shown as a badge, not as a step
   const brochurePending = isBrochurePending(tender);
   const brochureUploaded = isBrochureUploaded(tender);
@@ -35,7 +36,7 @@ export default function WorkflowPipelineStepper({
       {showStageTitle && (
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
           <span style={{ fontSize: '11px', fontWeight: '700', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.5px' }}>
-            Current Stage: <strong style={{ color: stage.statusColor }}>{stage.stageName}</strong>
+            Current Stage: <strong style={{ color: shown.statusColor }}>{shown.stageName}</strong>
           </span>
           <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
             {(brochurePending || brochureUploaded) && (
@@ -72,11 +73,11 @@ export default function WorkflowPipelineStepper({
               fontWeight: '700',
               padding: '2px 8px',
               borderRadius: '10px',
-              backgroundColor: stage.badgeBg,
-              color: stage.statusColor,
-              border: `1px solid ${stage.badgeBorder}`
+              backgroundColor: shown.badgeBg,
+              color: shown.statusColor,
+              border: `1px solid ${shown.badgeBorder}`
             }}>
-              {stage.shortStage}
+              {shown.shortStage}
             </span>
           </div>
         </div>
@@ -100,7 +101,7 @@ export default function WorkflowPipelineStepper({
           position: 'absolute',
           top: '12px',
           left: '16px',
-          width: `${stage.progressPercent}%`,
+          width: `${shown.progressPercent}%`,
           height: '2px',
           backgroundColor: stage.isWon ? '#10b981' : stage.isLost ? '#ef4444' : 'var(--primary)',
           zIndex: 0,
@@ -109,7 +110,7 @@ export default function WorkflowPipelineStepper({
 
         {PIPELINE_STEPS.map((step, idx) => {
           const isDone = stage.stepCompleted[idx];
-          const isCurrent = stage.currentStepIndex === idx && !stage.isWon && !stage.isLost;
+          const isCurrent = shown.currentStepIndex === idx && !stage.isWon && !stage.isLost;
           const isDualTrackStep = step.num === 5;
           const isSubmitStep = step.num === 6;
           const correction = corrections.get(step.num);
