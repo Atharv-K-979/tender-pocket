@@ -28,6 +28,8 @@ class TenderCorrectionServiceTest {
     private final List<TenderRecheck> rechecks = new ArrayList<>();
     private final List<ActivityLog> logs = new ArrayList<>();
     private final TenderProductService products = mock(TenderProductService.class);
+    private final List<TenderApprovalRequest> approvals = new ArrayList<>();
+    private final TenderWorkflowState state = new TenderWorkflowState("T1");
     private Tender tender;
 
     @BeforeEach
@@ -78,7 +80,15 @@ class TenderCorrectionServiceTest {
         ReflectionTestUtils.setField(service, "correctionRepository", correctionRepo);
         ReflectionTestUtils.setField(service, "recheckRepository", recheckRepo);
         ReflectionTestUtils.setField(service, "corrigendumRepository", mock(TenderCorrigendumRepository.class));
-        ReflectionTestUtils.setField(service, "workflowStateRepository", mock(TenderWorkflowStateRepository.class));
+        TenderWorkflowStateRepository states = mock(TenderWorkflowStateRepository.class);
+        when(states.findByTenderId(any())).thenReturn(Optional.of(state));
+        ReflectionTestUtils.setField(service, "workflowStateRepository", states);
+        TenderApprovalRepository approvalRepo = mock(TenderApprovalRepository.class);
+        when(approvalRepo.save(any())).thenAnswer(i -> { approvals.add(i.getArgument(0)); return i.getArgument(0); });
+        doAnswer(i -> approvals.remove(i.<TenderApprovalRequest>getArgument(0))).when(approvalRepo).delete(any());
+        when(approvalRepo.findByTenderIdAndStageOrderByCreatedAtDesc(any(), any())).thenAnswer(i ->
+                approvals.stream().filter(a -> a.getStage() == i.getArgument(1)).toList());
+        ReflectionTestUtils.setField(service, "approvalRepository", approvalRepo);
         ReflectionTestUtils.setField(service, "productService", products);
         ReflectionTestUtils.setField(service, "userRepository", users);
         ReflectionTestUtils.setField(service, "activityLogRepository", logRepo);
@@ -122,6 +132,74 @@ class TenderCorrectionServiceTest {
         service.confirmStillCorrect("T1", "DOC_CHECK", List.of(3L), MIS, "mis1");
         assertNull(service.submissionLock("T1"));
         assertNull(tender.getCorrectionSteps());
+    }
+
+    private void correctAssignment(int quantity) {
+        Long id = service.reopen("T1", "ASSIGNMENT", "Quantity is wrong", MIS, "mis1").getId();
+        service.submit("T1", id, assignment(quantity), MIS, "mis1");
+    }
+
+    private void onlyTheSpecificationIsStarted(String status) {
+        tender.setSpecVerificationStatus(status);
+        tender.setCurrentStage("SPEC_CLEARANCE");
+        tender.setWorkingPath(null);
+        tender.setPaymentStatus(null);
+        tender.setPricingStatus(null);
+        tender.setTpcPurchasePrice(null);
+        tender.setMisFinalPrice(null);
+        tender.setVerificationStatus(null);
+        approvals.add(new TenderApprovalRequest("T1", TenderWorkflowStage.SPEC_CLEARANCE, "exec1", "spec1", "PENDING"));
+    }
+
+    @Test
+    void aSpecificationNotClearedYetIsGeneratedAgainWhenTheQuantityChanges() {
+        for (String status : List.of("Pending", "Generated")) {
+            approvals.clear();
+            onlyTheSpecificationIsStarted(status);
+            tender.setBidQty(300);
+            correctAssignment(350);
+            assertNull(tender.getSpecVerificationStatus(), status);
+            assertEquals("SPEC_CLEARANCE", tender.getCurrentStage());
+            assertTrue(approvals.isEmpty(), "Clearance is not asked about the old one any more");
+            assertNull(tender.getCorrectionSteps());
+            assertTrue(corrections.get(corrections.size() - 1).getChanges().endsWith("The technical specification has to be generated again"));
+        }
+    }
+
+    @Test
+    void aSpecificationWithClearanceStaysWhenOnlyTheExecutiveChanges() {
+        onlyTheSpecificationIsStarted("Pending");
+        Long id = service.reopen("T1", "ASSIGNMENT", "x", MIS, "mis1").getId();
+        Map<String, Object> body = assignment(300);
+        body.put("misExecutive", "exec2");
+        service.submit("T1", id, body, MIS, "mis1");
+        assertEquals("Pending", tender.getSpecVerificationStatus());
+        assertEquals(1, approvals.size());
+    }
+
+    @Test
+    void aTpcPriceWithoutFinalPriceIsAskedForAgainWhenTheQuantityChanges() {
+        tender.setPricingStatus(null);
+        tender.setMisFinalPrice(null);
+        tender.setPricingRoute("TPC");
+        tender.setCurrentStage("MIS_PRICING");
+        approvals.add(new TenderApprovalRequest("T1", TenderWorkflowStage.MIS_PRICING, "tpc1", "mis1", "PENDING"));
+        correctAssignment(350);
+        assertNull(tender.getTpcPurchasePrice());
+        assertEquals("TPC_PRICING", tender.getCurrentStage());
+        assertEquals("TPC_PENDING", state.getTrackAPricingStatus());
+        assertEquals(List.of(TenderWorkflowStage.TPC_PRICING), approvals.stream().map(TenderApprovalRequest::getStage).toList());
+        assertEquals("BID_DOCS:RECHECK,DOC_CHECK:RECHECK", tender.getCorrectionSteps());
+        assertFalse(corrections.get(0).getChanges().contains("900"), "the price itself is confidential");
+    }
+
+    @Test
+    void aFinishedPriceIsCheckedAgainAndNotRemoved() {
+        tender.setPricingRoute("TPC");
+        correctAssignment(350);
+        assertEquals(900.0, tender.getTpcPurchasePrice());
+        assertEquals(1000.0, tender.getMisFinalPrice());
+        assertTrue(approvals.isEmpty());
     }
 
     @Test

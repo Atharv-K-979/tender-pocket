@@ -7,12 +7,15 @@ import com.tenderpocket.config.WorkflowPermissions;
 import com.tenderpocket.models.ActivityLog;
 import com.tenderpocket.models.StatusHistory;
 import com.tenderpocket.models.Tender;
+import com.tenderpocket.models.TenderApprovalRequest;
 import com.tenderpocket.models.TenderCorrection;
 import com.tenderpocket.models.TenderCorrigendum;
 import com.tenderpocket.models.TenderRecheck;
+import com.tenderpocket.models.TenderWorkflowStage;
 import com.tenderpocket.models.TenderWorkflowState;
 import com.tenderpocket.repositories.ActivityLogRepository;
 import com.tenderpocket.repositories.StatusHistoryRepository;
+import com.tenderpocket.repositories.TenderApprovalRepository;
 import com.tenderpocket.repositories.TenderCorrectionRepository;
 import com.tenderpocket.repositories.TenderCorrigendumRepository;
 import com.tenderpocket.repositories.TenderRecheckRepository;
@@ -71,6 +74,7 @@ public class TenderCorrectionService {
     @Autowired private TenderRecheckRepository recheckRepository;
     @Autowired private TenderCorrigendumRepository corrigendumRepository;
     @Autowired private TenderWorkflowStateRepository workflowStateRepository;
+    @Autowired private TenderApprovalRepository approvalRepository;
     @Autowired private TenderProductService productService;
     @Autowired private UserRepository userRepository;
     @Autowired private ActivityLogRepository activityLogRepository;
@@ -560,7 +564,8 @@ public class TenderCorrectionService {
                 List<Line> before = productService.linesOrDefault(t);
                 List<Line> after = toLines(v.get("products"));
                 products = !names(before).equals(names(after));
-                if (products || !quantitiesByName(before).equals(quantitiesByName(after))) {
+                boolean linesChanged = products || !quantitiesByName(before).equals(quantitiesByName(after));
+                if (linesChanged) {
                     quantities = true;
                     if (!products && after.size() == 1 && productService.saved(t.getId()).isEmpty()) {
                         t.setBidQty(after.get(0).quantity());
@@ -568,6 +573,7 @@ public class TenderCorrectionService {
                         productService.replace(t, toMaps(after), username);
                     }
                 }
+                redoUnfinishedWork(t, state, c, linesChanged, quantities, username);
             }
             case TECH_SPEC -> {
                 t.setFinalTechSpecFilename("Combined_Technical_Data_Sheet.pdf");
@@ -653,6 +659,43 @@ public class TenderCorrectionService {
         }
         if (state != null) workflowStateRepository.save(state);
         return new CorrectionRules.Effect(quantities, products, emdApplicability);
+    }
+
+    /**
+     * Finished steps are checked again. Work that is only half done with the old product or quantity goes back to
+     * the team that did it: a specification not cleared yet, and a TPC price without a final price.
+     */
+    private void redoUnfinishedWork(Tender t, TenderWorkflowState state, TenderCorrection c, boolean linesChanged,
+                                    boolean quantities, String username) {
+        List<String> notes = new ArrayList<>(lines(c.getChanges()));
+        if (linesChanged && !CorrectionRules.isFinished(t, CorrectionStep.TECH_SPEC)
+                && List.of("Generated", "Pending", "Rejected").contains(Objects.toString(t.getSpecVerificationStatus(), ""))) {
+            t.setSpecVerificationStatus(null);
+            if (state != null) state.setSpecStatus("DRAFT");
+            deletePendingRequests(t.getId(), TenderWorkflowStage.SPEC_CLEARANCE);
+            notes.add("The technical specification has to be generated again");
+        }
+        if (quantities && !CorrectionRules.isFinished(t, CorrectionStep.PRICING)
+                && CorrectionRules.positive(t.getTpcPurchasePrice()) && !CorrectionRules.eq(t.getPricingRoute(), "MIS")) {
+            t.setTpcPurchasePrice(null);
+            t.setPricingRoute("TPC");
+            if (CorrectionRules.eq(t.getCurrentStage(), "MIS_PRICING")) t.setCurrentStage("TPC_PRICING");
+            if (state != null) {
+                state.setTpcPurchasePrice(null);
+                state.setPricingRoute("TPC");
+                state.setTrackAPricingStatus("TPC_PENDING");
+            }
+            deletePendingRequests(t.getId(), TenderWorkflowStage.MIS_PRICING);
+            deletePendingRequests(t.getId(), TenderWorkflowStage.TPC_PRICING);
+            approvalRepository.save(new TenderApprovalRequest(t.getId(), TenderWorkflowStage.TPC_PRICING, username, "TPC Team", "PENDING"));
+            notes.add("The TPC Team has to give its price again");
+        }
+        c.setChanges(String.join("\n", notes));
+    }
+
+    private void deletePendingRequests(String tenderId, TenderWorkflowStage stage) {
+        approvalRepository.findByTenderIdAndStageOrderByCreatedAtDesc(tenderId, stage).stream()
+                .filter(r -> "PENDING".equalsIgnoreCase(r.getStatus())).forEach(approvalRepository::delete);
     }
 
     // ── The corrected values of each step ────────────────────────────────────
