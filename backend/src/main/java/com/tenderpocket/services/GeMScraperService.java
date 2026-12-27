@@ -210,6 +210,12 @@ public class GeMScraperService {
             if (custom) {
                 return runSync(customKeywords, customKeywords, customKeywords, cutoff, maxPagesPerKeyword, true, false);
             }
+            // Before the keyword search, which takes long: the corrigenda of the tenders somebody works on.
+            try {
+                checkAssignedCorrigenda();
+            } catch (Exception e) {
+                System.err.println("[GeM Sync] Looking for corrigenda of assigned tenders failed: " + e.getMessage());
+            }
             GemKeywordCatalog catalog = keywordCatalog();
             int imported = runSync(catalog.searchKeywords, catalog.matchKeywords, RAW_KEYWORDS, cutoff, maxPagesPerKeyword, true,
                     cutoff != null);
@@ -219,9 +225,9 @@ public class GeMScraperService {
                 System.err.println("[GeM Sync] Linking tenders from other sources to GeM failed: " + e.getMessage());
             }
             try {
-                checkCorrigenda(corrigendumChecksPerSync);
+                checkUnassignedCorrigenda();
             } catch (Exception e) {
-                System.err.println("[GeM Sync] Looking for corrigenda failed: " + e.getMessage());
+                System.err.println("[GeM Sync] Looking for corrigenda of unassigned tenders failed: " + e.getMessage());
             }
             return imported;
         } finally {
@@ -607,23 +613,28 @@ public class GeMScraperService {
 
     private static final Pattern BID_LINK = Pattern.compile("(?i)gem\\.gov\\.in/showbidDocument/(\\d+)");
 
+    /** Looks up every tender somebody works on. Returns the number of new corrigenda. */
+    int checkAssignedCorrigenda() {
+        if (corrigendumChecksPerSync < 0 || corrigendumService == null || corrigendumCheckRepository == null) return 0;
+        LocalDate oldest = todayInIndia().minusDays(ASSIGNED_DAYS_AFTER_END);
+        return lookUpCorrigenda("assigned", corrigendumCheckRepository.findAssignedOnGem().stream()
+                .filter(tender -> !EmailSyncService.isPastDue(tender.getDueDate(), oldest)).toList());
+    }
+
+    /** Looks up the unassigned tenders tried longest ago, as many as one sync may. Returns the number of new corrigenda. */
+    int checkUnassignedCorrigenda() {
+        if (corrigendumChecksPerSync <= 0 || corrigendumService == null || corrigendumCheckRepository == null) return 0;
+        LocalDate today = todayInIndia();
+        return lookUpCorrigenda("unassigned", corrigendumCheckRepository.findUnassignedOnGem(
+                today.minusDays(UNASSIGNED_DAYS_AFTER_END).toString(), today.toString(),
+                org.springframework.data.domain.PageRequest.of(0, corrigendumChecksPerSync)));
+    }
+
     /**
      * Looks the tenders up in GeM's "View Corrigendum" list and stores what is new; see TenderCorrigendumService.
-     * Stops when GeM does not answer three times in a row. Returns the number of new corrigenda.
+     * Stops when GeM does not answer three times in a row.
      */
-    int checkCorrigenda(int unassignedLimit) {
-        if (unassignedLimit < 0 || corrigendumService == null || corrigendumCheckRepository == null) return 0;
-
-        LocalDate today = todayInIndia();
-        var waiting = new ArrayList<com.tenderpocket.repositories.TenderCorrigendumCheckRepository.Candidate>();
-        for (var tender : corrigendumCheckRepository.findAssignedOnGem()) {
-            if (!EmailSyncService.isPastDue(tender.getDueDate(), today.minusDays(ASSIGNED_DAYS_AFTER_END))) waiting.add(tender);
-        }
-        if (unassignedLimit > 0) {
-            waiting.addAll(corrigendumCheckRepository.findUnassignedOnGem(today.minusDays(UNASSIGNED_DAYS_AFTER_END).toString(), today.toString(),
-                    org.springframework.data.domain.PageRequest.of(0, unassignedLimit)));
-        }
-
+    private int lookUpCorrigenda(String which, List<com.tenderpocket.repositories.TenderCorrigendumCheckRepository.Candidate> waiting) {
         int checked = 0, found = 0, tendersWithNew = 0, failed = 0, consecutiveFailures = 0;
         for (var tender : waiting) {
             if (consecutiveFailures >= 3) break;
@@ -655,8 +666,8 @@ public class GeMScraperService {
                 System.err.println("[GeM Sync] Could not store the corrigenda of tender " + tender.getId() + ": " + e.getMessage());
             }
         }
-        System.out.println(String.format("[GeM Sync] Corrigenda: %d tender(s) looked up, %d new corrigendum entries on %d tender(s), "
-                + "%d lookup(s) failed.%s", checked, found, tendersWithNew, failed,
+        System.out.println(String.format("[GeM Sync] Corrigenda: %d %s tender(s) looked up, %d new corrigendum entries on %d tender(s), "
+                + "%d lookup(s) failed.%s", checked, which, found, tendersWithNew, failed,
                 consecutiveFailures >= 3 ? " Stopped: GeM does not answer; the next sync goes on." : ""));
         return found;
     }
