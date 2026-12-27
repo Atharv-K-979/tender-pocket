@@ -2019,6 +2019,8 @@ export default function TenderDetailPage() {
   // Locked while a corrigendum waits for an answer, a step is being corrected or has to be checked again.
   const corrigendumWaiting = selectedTender?.corrigendum_state === 'WAITING';
   const hasOpenCorrections = Boolean(selectedTender?.correction_steps) || corrigendumWaiting;
+  // While step 3 is reopened, its documents are generated with the button of the correction box only.
+  const bidDocsReopened = Boolean(corrections?.steps.find(s => s.step === 'BID_DOCS')?.state);
   const canFinalSubmit = isStep5Complete && !isStep6Complete && !hasOpenCorrections;
 
   const isOperationalRole = currentUser?.role !== 'Specification Team' && currentUser?.role !== 'Clearance Team' && !isBrochureRole;
@@ -4401,7 +4403,7 @@ export default function TenderDetailPage() {
                         >
                           <FileText size={13} /> View PDF Bundle
                         </a>
-                        {canPerform(currentUser?.role, 'generateBids') && !isOutcomeState && selectedTender.spec_verification_status === 'Approved' && (
+                        {!bidDocsReopened && canPerform(currentUser?.role, 'generateBids') && !isOutcomeState && selectedTender.spec_verification_status === 'Approved' && (
                           <button
                             className="btn btn-secondary"
                             style={{ fontSize: '11.5px', padding: '6px 14px', display: 'flex', alignItems: 'center', gap: '6px' }}
@@ -4450,7 +4452,7 @@ export default function TenderDetailPage() {
                       </div>
 
                       {/* Re-generate option */}
-                      {canPerform(currentUser?.role, 'generateBids') && !isStep6Complete && (
+                      {!bidDocsReopened && canPerform(currentUser?.role, 'generateBids') && !isStep6Complete && (
                         <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: '2px' }}>
                           <button
                             className="btn btn-secondary"
@@ -4952,7 +4954,7 @@ export default function TenderDetailPage() {
                   {isStep5Complete ? (
                     <div style={{ background: 'rgba(16, 185, 129, 0.08)', border: '1px solid rgba(16, 185, 129, 0.3)', padding: '10px 14px', borderRadius: '8px', fontSize: '12px', color: '#10b981', display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '18px' }}>
                       <CheckCircle2 size={16} />
-                      <span><strong>Dual Track Complete:</strong> Commercial quote price finalized and all folder documents verified. {hasOpenCorrections ? 'Step 6 (Final Submission) unlocks when the open corrections are finished.' : 'Step 6 (Final Submission) is now unlocked!'}</span>
+                      <span><strong>Dual Track Complete:</strong> Commercial quote price finalized and all folder documents verified. {corrigendumWaiting ? 'Step 6 (Final Submission) unlocks when the corrigendum is answered.' : hasOpenCorrections ? 'Step 6 (Final Submission) unlocks when all steps are finished.' : 'Step 6 (Final Submission) is now unlocked!'}</span>
                     </div>
                   ) : (
                     <div style={{ background: 'rgba(99, 102, 241, 0.05)', border: '1px solid rgba(99, 102, 241, 0.2)', padding: '10px 14px', borderRadius: '8px', fontSize: '12px', color: 'var(--primary-light, #a5b4fc)', display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '18px' }}>
@@ -5602,7 +5604,7 @@ export default function TenderDetailPage() {
                   {hasOpenCorrections && !isStep6Complete ? (
                     <div style={{ background: 'rgba(249, 115, 22, 0.06)', border: '1px solid rgba(249, 115, 22, 0.3)', padding: '12px 14px', borderRadius: '8px', fontSize: '12px', color: '#f97316', display: 'flex', alignItems: 'center', gap: '8px' }}>
                       <Lock size={14} style={{ flexShrink: 0 }} />
-                      <span><strong>Locked:</strong> {corrections?.submissionLock || 'Final submission is locked until every correction is finished.'}</span>
+                      <span><strong>Locked:</strong> {corrigendumWaiting ? 'Final submission opens when the corrigendum is answered.' : 'Final submission opens when all steps are finished.'}</span>
                     </div>
                   ) : !canFinalSubmit && !isStep6Complete ? (
                     <div style={{

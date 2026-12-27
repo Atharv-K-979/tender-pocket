@@ -2,7 +2,7 @@
 
 import React, { useEffect, useRef, useState } from 'react';
 import { ChevronRight, FileText, FileWarning, Loader2, Plus, RotateCcw, Send, X } from 'lucide-react';
-import { formatWhen, timeLeft } from '@/lib/corrections';
+import { timeLeft } from '@/lib/corrections';
 import { formatPublished, newestAsked, type CorrigendaView, type Corrigendum, type CorrigendumRequest, type WaitingCorrigendum } from '@/lib/corrigenda';
 
 /**
@@ -289,7 +289,7 @@ const STATUS: Record<Corrigendum['status'], { label: string; color: string }> = 
   EARLIER: { label: 'Published before this tender started', color: '#94a3b8' }
 };
 
-/** The Corrigendum section: every corrigendum, newest first, with what was decided and checked. */
+/** The Corrigendum section: every corrigendum, newest first, and what was decided. */
 export function CorrigendumSection({ tenderId, view, fetchWithAuth, showToast, getDocUrl, onChanged }: Props) {
   const { busy, send } = useSend(fetchWithAuth, showToast, onChanged);
   const [adding, setAdding] = useState(false);
@@ -302,7 +302,6 @@ export function CorrigendumSection({ tenderId, view, fetchWithAuth, showToast, g
           <FileWarning size={18} style={{ color: AMBER }} /> Corrigendum{view.corrigenda.length > 0 ? ` (${view.corrigenda.length})` : ''}
         </h3>
         <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
-          {view.lastCheckedAt && <span style={{ fontSize: '11.5px', color: 'var(--text-muted)' }}>Last checked on GeM: {formatWhen(view.lastCheckedAt)}</span>}
           {view.canAdd && !adding && (
             <button type="button" className="btn btn-secondary" style={{ ...buttonStyle, fontSize: '12px', padding: '7px 14px' }} onClick={() => setAdding(true)}>
               <Plus size={13} /> Add corrigendum
@@ -329,20 +328,6 @@ export function CorrigendumSection({ tenderId, view, fetchWithAuth, showToast, g
               {item.changes.map((change, i) => <li key={i} style={{ overflowWrap: 'anywhere' }}>{change}</li>)}
             </ul>
             <DocumentLink item={item} getDocUrl={getDocUrl} />
-            <div style={{ fontSize: '11.5px', color: 'var(--text-muted)', marginTop: '4px' }}>
-              {item.source === 'MANUAL' ? `Added by ${item.addedBy}` : 'Found on GeM'}{item.foundAt ? ` on ${formatWhen(item.foundAt)}` : ''}
-              {item.decidedBy ? ` · ${status.label.toLowerCase()} by ${item.decidedBy}${item.decidedAt ? ` on ${formatWhen(item.decidedAt)}` : ''}` : ''}
-            </div>
-            {(item.checks || []).length > 0 && (
-              <div style={{ fontSize: '12px', marginTop: '6px', borderTop: '1px dashed var(--border-color)', paddingTop: '6px' }}>
-                {item.checks!.map((check, i) => (
-                  <div key={i}>
-                    {check.label}: {check.status === 'OPEN' ? <span style={{ color: AMBER }}>to check again</span>
-                      : `${check.status === 'STILL_CORRECT' ? 'still correct' : 'updated'}, ${check.closedBy}${check.closedAt ? `, ${formatWhen(check.closedAt)}` : ''}`}
-                  </div>
-                ))}
-              </div>
-            )}
           </div>
         );
       })}

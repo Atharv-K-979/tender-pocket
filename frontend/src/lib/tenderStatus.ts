@@ -142,15 +142,23 @@ export function areBidDocsGenerated(tender: any): boolean {
   return /bid_documents_/i.test(docs) || /generated bid documents/i.test(docs);
 }
 
-type ShownStage = Pick<TenderStageDetails, 'stageName' | 'shortStage' | 'statusColor' | 'badgeBg' | 'badgeBorder' | 'currentStepIndex' | 'progressPercent'>;
+type ShownStage = Pick<TenderStageDetails, 'stageName' | 'shortStage' | 'statusColor' | 'badgeBg' | 'badgeBorder' | 'currentStepIndex' | 'progressPercent' | 'actionTitle' | 'actionDesc' | 'needsAction'>;
 
 /** The stage as the pages show it: after a reopen it is the earliest step that is still open, not the stage reached before. */
-export function shownStage(tender: { correction_steps?: string | null }, stage: TenderStageDetails): ShownStage {
+export function shownStage(tender: { correction_steps?: string | null; corrigendum_state?: string | null }, stage: TenderStageDetails): ShownStage {
   if (stage.isWon || stage.isLost || stage.isDeclined) return stage;
   const circles = correctionCircles(tender);
   const step = PIPELINE_STEPS.find(s => circles.has(s.num) && s.num <= stage.stageNumber);
-  if (!step) return stage;
-  const look = CORRECTION_LOOK[circles.get(step.num)!];
+  if (!step) {
+    // Ready to submit, but the corrigendum has to be answered first.
+    if (tender.corrigendum_state !== 'WAITING' || stage.stageNumber !== 6) return stage;
+    return {
+      ...stage, statusColor: '#f59e0b', badgeBg: 'rgba(245, 158, 11, 0.12)', badgeBorder: 'rgba(245, 158, 11, 0.3)', needsAction: true,
+      actionTitle: 'Action: Answer the corrigendum', actionDesc: 'MIS Team or Admin choose at the top of the page. Then the tender can be submitted.'
+    };
+  }
+  const state = circles.get(step.num)!;
+  const look = CORRECTION_LOOK[state];
   return {
     stageName: `Step ${step.num}: ${step.name}`,
     shortStage: look.label,
@@ -158,7 +166,11 @@ export function shownStage(tender: { correction_steps?: string | null }, stage: 
     badgeBg: `${look.color}1f`,
     badgeBorder: `${look.color}4d`,
     currentStepIndex: step.num - 1,
-    progressPercent: [7, 15, 35, 45, 68, 85, 90][step.num - 1]
+    progressPercent: [7, 15, 35, 45, 68, 85, 90][step.num - 1],
+    actionTitle: `Action: ${state === 'CORRECTING' ? 'Correct' : state === 'CHECKING' ? 'Approve' : 'Check'} ${step.name}`,
+    actionDesc: state === 'CORRECTING' ? 'Change this step and send it.' : state === 'CHECKING' ? 'Waiting for approval.'
+      : 'Check this step and confirm it. Everything entered before is saved.',
+    needsAction: true
   };
 }
 
