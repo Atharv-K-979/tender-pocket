@@ -1944,6 +1944,23 @@ public class TenderControllerTest {
     }
 
     @Test
+    void aLongActivityLogLineIsCutAndTheStageIsLoggedOnce() {
+        authenticate("exec1", "Tender Executive");
+        Map<String, Object> body = new HashMap<>();
+        body.put("current_stage", "PAYMENT_APPROVAL");
+        body.put("emd_beneficiary_name", "x".repeat(250));
+        assertEquals(HttpStatus.OK, tenderController.updateTender("Tender Executive", "exec1", "T1", body).getStatusCode());
+        var line = org.mockito.ArgumentCaptor.forClass(com.tenderpocket.models.ActivityLog.class);
+        verify(activityLogRepository).save(line.capture());
+        assertEquals(255, line.getValue().getDetails().length());
+
+        reset(activityLogRepository);
+        tenderController.updateTender("Tender Executive", "exec1", "T1", new HashMap<>(Map.of("current_stage", "PAYMENT_APPROVAL")));
+        verify(activityLogRepository).save(line.capture());
+        assertEquals("current stage updated to 'PAYMENT_APPROVAL'", line.getValue().getDetails());
+    }
+
+    @Test
     void aChecklistSavedEarlierIsEnoughToSubmit() {
         authenticate("exec1", "Tender Executive");
         tender1.setDownloadedDocs(BID_DOCS);
