@@ -156,6 +156,15 @@ public class ExcelSpecificationUploadTest {
     }
 
     @Test
+    void aQuantityChangedWhileGeneratingNeedsANewSpecification() throws Exception {
+        var result = generateWhile(t -> t.setBidQty(9));
+
+        assertEquals(409, result.getKey().getStatusCode().value());
+        assertEquals(9, result.getValue().getBidQty());
+        assertNull(result.getValue().getSpecVerificationStatus());
+    }
+
+    @Test
     void validXlsxUploadSucceedsAndGeneratesSpecifications() throws Exception {
         String id = "test-xlsx-upload-" + UUID.randomUUID();
         Tender tender = createMockTender(id, "Medical Imaging System");

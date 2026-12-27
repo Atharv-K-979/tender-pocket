@@ -3277,11 +3277,15 @@ public class TenderController {
 
             tender = latest(tender);
             setOfferedModels(tender, offeredModel, effectiveSelectedModelId, effectiveScheduleModels);
+            boolean outdated = false;
             if (correcting) {
                 tender.setDownloadedDocs(appendOrUpdateDownloadedDocs(withoutClearanceMarks(tender.getDownloadedDocs()), newDocs));
             } else {
                 tender.setDownloadedDocs(appendOrUpdateDownloadedDocs(tender.getDownloadedDocs(), newDocs));
-                tender.setSpecVerificationStatus("Generated");
+                // The product or quantity was changed meanwhile: this sheet is already the old one.
+                outdated = !namesAndQuantities(productLines).equals(
+                        namesAndQuantities(tenderProductService.linesOrDefault(tender, offeredModel)));
+                tender.setSpecVerificationStatus(outdated ? null : "Generated");
             }
             complianceProgressService.update(id, "SAVING",
                     "Saving output files and document links.", 97, 0, 0, extractedClauses.size());
@@ -3302,6 +3306,12 @@ public class TenderController {
                     uploadDetails.length() > 255 ? uploadDetails.substring(0, 252) + "..." : uploadDetails
             );
             activityLogRepository.save(log);
+
+            if (outdated) {
+                String message = "The product or quantity was changed while the specification was generated. Please generate it again.";
+                complianceProgressService.fail(id, message);
+                return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of("success", false, "error", message));
+            }
 
             Map<String, Object> response = new java.util.HashMap<>();
             response.put("success", true);
@@ -3355,6 +3365,10 @@ public class TenderController {
         if (offeredModel != null && !offeredModel.trim().isEmpty()) tender.setOfferedModel(offeredModel.trim());
         if (selectedModelId != null) tender.setSelectedModelId(selectedModelId);
         if (scheduleModels != null && !scheduleModels.isBlank()) tender.setScheduleProductModels(scheduleModels);
+    }
+
+    private static List<String> namesAndQuantities(List<com.tenderpocket.services.TenderProductLines.Line> lines) {
+        return lines.stream().map(line -> line.name() + "|" + line.quantityText()).sorted().toList();
     }
 
     /** A sheet generated again is no longer the file the Clearance Team uploaded. */
