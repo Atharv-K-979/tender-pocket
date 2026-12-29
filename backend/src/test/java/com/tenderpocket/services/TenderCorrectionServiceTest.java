@@ -133,6 +133,28 @@ class TenderCorrectionServiceTest {
     }
 
     @Test
+    void adminReopensTheAssignmentAndChangesTheExecutive() {
+        Long id = service.reopen("T1", "ASSIGNMENT", "Wrong executive", "Admin", "admin").getId();
+        @SuppressWarnings("unchecked")
+        Map<String, Object> open = (Map<String, Object>) step("Admin", "admin", "ASSIGNMENT").get("correction");
+        assertEquals(true, open.get("canCorrect"));
+        assertEquals("exec1", ((Map<?, ?>) open.get("values")).get("misExecutive"));
+
+        Map<String, Object> body = assignment(300);
+        body.put("misExecutive", "exec2");
+        service.submit("T1", id, body, "Admin", "admin");
+        assertEquals("exec2", tender.getMisExecutive());
+        assertEquals("admin", tender.getAssignedBy());
+        assertEquals("Executive changed from exec1 to exec2", corrections.get(0).getChanges());
+        assertNull(service.submissionLock("T1"), "changing only the executive asks for no re-check");
+        assertEquals(403, refused(() -> service.view("T1", EXEC, "exec1")));
+        assertEquals(false, step(EXEC, "exec2", "ASSIGNMENT").get("canReopen"));
+
+        Long emd = service.reopen("T1", "EMD", "x", "Admin", "admin").getId();
+        assertEquals(403, refused(() -> service.submit("T1", emd, Map.of("emdApplicable", "false"), "Admin", "admin")));
+    }
+
+    @Test
     void reopeningNeedsAReasonAndHappensOncePerStep() {
         assertEquals(400, refused(() -> service.reopen("T1", "EMD", "  ", MIS, "mis1")));
         assertEquals(403, refused(() -> service.reopen("T1", "ASSIGNMENT", "x", EXEC, "exec1")));

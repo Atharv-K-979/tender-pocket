@@ -89,6 +89,17 @@ class CorrectionRulesTest {
     }
 
     @Test
+    void adminCorrectsTheAssignmentLikeMisTeamAndNoOtherStep() {
+        Tender t = ready();
+        assertTrue(CorrectionRules.mayCorrect(t, ASSIGNMENT, "MIS Team", "mis1"));
+        assertTrue(CorrectionRules.mayCorrect(t, ASSIGNMENT, "Admin", "admin"));
+        assertFalse(CorrectionRules.mayCorrect(t, ASSIGNMENT, "Tender Executive", "exec1"));
+        for (CorrectionStep step : List.of(TECH_SPEC, BID_DOCS, EMD, PRICING, DOC_CHECK, SUBMISSION, OUTCOME)) {
+            assertFalse(CorrectionRules.mayCorrect(t, step, "Admin", "admin"), step.name());
+        }
+    }
+
+    @Test
     void aStepIsNotReopenedAfterTheDueDateOrBeforeItIsFinished() {
         Tender t = ready();
         assertNull(CorrectionRules.whyNotReopenable(t, EMD, NOW));
