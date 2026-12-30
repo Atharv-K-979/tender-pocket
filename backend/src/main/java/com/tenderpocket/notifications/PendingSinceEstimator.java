@@ -55,7 +55,7 @@ public final class PendingSinceEstimator {
             case SPEC_REVIEW, EMD_APPROVE, TPC_PRICE, MIS_PRICE, DOC_VERIFY, SUBMIT_CONFIRM ->
                     latestPending(history, key.getApprovalStage(), serverZone);
             // Seen for the first time now: the clock refreshes every hour.
-            case CORRECT_STEP, CORRECT_STEP_MIS, CHECK_CORRECTED_SPEC, CHECK_CORRECTION, CHECK_AGAIN, CHECK_AGAIN_MIS -> now;
+            case CORRECT_STEP, CORRECT_STEP_MIS, CHECK_CORRECTED_SPEC, CHECK_CORRECTION, CHECK_AGAIN, CHECK_AGAIN_MIS, CORRIGENDUM -> now;
         };
 
         if (estimate == null && state != null) {

@@ -62,6 +62,9 @@ public class ApprovalController {
     @Autowired(required = false)
     private com.tenderpocket.services.TenderCorrectionService correctionService;
 
+    @Autowired(required = false)
+    private com.tenderpocket.services.TenderCorrigendumService corrigendumService;
+
     @Autowired
     private TenderCommentRepository commentRepository;
 
@@ -117,6 +120,12 @@ public class ApprovalController {
     /** Corrections of reopened steps waiting for this caller's check. They are always pending, never history. */
     private static void addCorrections(Map<String, Long> counts, long n) {
         counts.put("CORRECTION", n);
+        counts.merge("TOTAL", n, Long::sum);
+    }
+
+    /** Tenders whose corrigendum waits for "reopen" or "continue": always pending, never history. */
+    private static void addCorrigenda(Map<String, Long> counts, long n) {
+        counts.put("CORRIGENDUM", n);
         counts.merge("TOTAL", n, Long::sum);
     }
 
@@ -215,6 +224,10 @@ public class ApprovalController {
         addCorrections(pendingCounts, correctionsWaiting);
         if ("PENDING".equals(statusParam)) addCorrections(counts, correctionsWaiting);
 
+        long corrigendaWaiting = corrigendumService == null ? 0 : corrigendumService.waitingForDecision(role).size();
+        addCorrigenda(pendingCounts, corrigendaWaiting);
+        if ("PENDING".equals(statusParam)) addCorrigenda(counts, corrigendaWaiting);
+
         // Status counts for tabs (Pending vs History)
         List<Object[]> statusRows = approvalRepository.countByStatusForAdmin();
         Map<String, Long> statusCounts = new HashMap<>(Map.of(
@@ -247,8 +260,8 @@ public class ApprovalController {
             statusCounts.merge("TOTAL", cancelPending + cancelHistory, Long::sum);
         }
 
-        statusCounts.merge("PENDING", correctionsWaiting, Long::sum);
-        statusCounts.merge("TOTAL", correctionsWaiting, Long::sum);
+        statusCounts.merge("PENDING", correctionsWaiting + corrigendaWaiting, Long::sum);
+        statusCounts.merge("TOTAL", correctionsWaiting + corrigendaWaiting, Long::sum);
 
         // For non-admin roles, status counts must reflect their role/team queue, not global DB totals
         if (!"Admin".equalsIgnoreCase(role)) {

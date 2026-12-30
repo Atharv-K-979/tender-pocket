@@ -150,6 +150,7 @@ public class AnalyticsController {
         double valNew = 0, valPart = 0, valNotPart = 0, valLapsed = 0, valFiled = 0, valWon = 0, valLost = 0, valMissedDead = 0, valMissedOpp = 0;
         int skippedCount = 0;
         double valSkipped = 0;
+        int corrigendumCount = 0;
 
         for (com.tenderpocket.cache.TenderListSnapshot.Item item : tenders) {
             Tender t = item.tender();
@@ -170,6 +171,8 @@ public class AnalyticsController {
             } else if (t.getTpcPurchasePrice() != null && t.getTpcPurchasePrice() > 0) {
                 tpcApprovedCount++;
             }
+
+            if (TenderController.isCorrigendumAlert(t)) corrigendumCount++;
 
             if ("New".equals(status)) { issuedCount++; valNew += val; }
             else if ("Participating".equals(status)) { participatingCount++; valPart += val; }
@@ -228,6 +231,7 @@ public class AnalyticsController {
         metrics.put("notAwardedCount", notAwardedCount);
         metrics.put("nonSubmissionLossCount", nonSubmissionLossCount);
         metrics.put("skippedCount", skippedCount);
+        metrics.put("corrigendumCount", corrigendumCount);
         metrics.put("nonParticipationLossCount", nonParticipationLossCount);
         metrics.put("specTotalCount", specTotalCount);
         metrics.put("specPendingCount", specPendingCount);

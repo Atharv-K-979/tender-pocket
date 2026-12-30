@@ -202,9 +202,6 @@ function Box({ color, title, children }: { color: string; title: string; childre
 function CorrectionSummary({ correction: c }: { correction: CorrectionInfo }) {
   return (
     <div style={{ fontSize: '12.5px', color: 'var(--text-secondary)', lineHeight: 1.6 }}>
-      <div>
-        Reopened by <strong>{c.reopenedBy}</strong>{c.reopenedRole ? ` (${c.reopenedRole})` : ''}{c.reopenedAt ? ` on ${formatWhen(c.reopenedAt)}` : ''}
-      </div>
       {c.reason && <div>Reason: <em>{c.reason}</em></div>}
       {c.status === 'RETURNED' && (
         <div style={{ color: '#ef4444', fontWeight: 600 }}>
@@ -241,42 +238,45 @@ type Send = (path: string, body: FormData | Record<string, unknown>) => Promise<
 function RecheckBox({ info, busy, send }: { info: CorrectionStepView; busy: boolean; send: Send }) {
   const recheck = info.recheck!;
   const filing = info.step === 'SUBMISSION';
-  const because = recheck.because.map(c => c.label).join(', ');
+  // Its turn comes later, or it belongs to another team: the pipeline at the top shows the step to do now.
+  if (recheck.waitsFor || recheck.waitsForOthers || !(recheck.canConfirm || recheck.canUpdate)) return null;
+  const afterCorrigendum = recheck.corrigenda.length > 0;
+  const reason = afterCorrigendum ? 'Corrigendum' : recheck.because.map(c => `${c.label} was corrected`).join('; ').slice(0, 300);
   return (
     <Box color={CORRECTION_LOOK.RECHECK.color} title={filing ? 'Confirm the filing again' : 'Check again'}>
+      {afterCorrigendum && (
+        <div style={{ fontSize: '12.5px', color: 'var(--text-secondary)' }}>
+          Is this step still right after the corrigendum?{' '}
+          <a href="#corrigendum-section" style={{ fontWeight: 600, color: '#3b82f6', textDecoration: 'none' }}>See what changed</a>
+        </div>
+      )}
       {recheck.because.map(c => (
         <div key={c.id} style={{ fontSize: '12.5px', color: 'var(--text-secondary)' }}>
-          <div>{c.label} was corrected{c.closedBy ? ` by ${c.submittedBy || c.closedBy}` : ''}{c.closedAt ? ` on ${formatWhen(c.closedAt)}` : ''}:</div>
+          {c.label} was corrected:
           <ChangeList changes={c.changes} />
         </div>
       ))}
-      {recheck.waitsForOthers ? (
-        <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>Finish the other steps first. Then revise the bid on the portal and confirm its filing here.</div>
-      ) : recheck.canConfirm || recheck.canUpdate ? (
-        <div style={rowStyle}>
-          {recheck.canConfirm && (
-            <button
-              type="button" className="btn btn-primary" style={{ ...iconButton, background: '#10b981', borderColor: '#10b981' }} disabled={busy}
-              onClick={() => {
-                if (filing && !window.confirm('Is the bid on the portal revised with the corrected values?')) return;
-                send('/confirm', { step: info.step, recheckIds: recheck.ids });
-              }}
-            >
-              <CheckCircle2 size={13} /> {filing ? 'Revised on the portal: confirm filing' : 'Still correct'}
-            </button>
-          )}
-          {recheck.canUpdate && (
-            <button
-              type="button" className="btn btn-secondary" style={iconButton} disabled={busy}
-              onClick={() => send('', { step: info.step, reason: `${because} was corrected` })}
-            >
-              <RotateCcw size={13} /> Update this step
-            </button>
-          )}
-        </div>
-      ) : (
-        <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>Waiting for the owner of this step.</div>
-      )}
+      <div style={rowStyle}>
+        {recheck.canConfirm && (
+          <button
+            type="button" className="btn btn-primary" style={{ ...iconButton, background: '#10b981', borderColor: '#10b981' }} disabled={busy}
+            onClick={() => {
+              if (filing && !window.confirm('Is the bid on the portal revised with the corrected values?')) return;
+              send('/confirm', { step: info.step, recheckIds: recheck.ids });
+            }}
+          >
+            <CheckCircle2 size={13} /> {filing ? 'Revised on the portal: confirm filing' : 'Still correct'}
+          </button>
+        )}
+        {recheck.canUpdate && (
+          <button
+            type="button" className="btn btn-secondary" style={iconButton} disabled={busy}
+            onClick={() => send('', { step: info.step, reason })}
+          >
+            <RotateCcw size={13} /> Update this step
+          </button>
+        )}
+      </div>
     </Box>
   );
 }

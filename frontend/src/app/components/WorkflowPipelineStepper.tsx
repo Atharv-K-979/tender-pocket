@@ -2,8 +2,9 @@
 
 import React from 'react';
 import { Tender } from '@/lib/db';
-import { PIPELINE_STEPS, isBrochurePending, isBrochureUploaded, resolveTenderStageDetails } from '@/lib/tenderStatus';
+import { PIPELINE_STEPS, isBrochurePending, isBrochureUploaded, resolveTenderStageDetails, shownStage } from '@/lib/tenderStatus';
 import { CORRECTION_LOOK, correctionCircles } from '@/lib/corrections';
+import { corrigendumMark } from '@/lib/corrigenda';
 import { AlertCircle, Clock, CheckCircle2, ShieldCheck, Calculator, Lock } from 'lucide-react';
 
 interface WorkflowPipelineStepperProps {
@@ -22,18 +23,20 @@ export default function WorkflowPipelineStepper({
   onActionClick
 }: WorkflowPipelineStepperProps) {
   const stage = resolveTenderStageDetails(tender, currentUser?.role);
+  const shown = shownStage(tender, stage);
   // The brochure runs alongside the pipeline, so it is shown as a badge, not as a step
   const brochurePending = isBrochurePending(tender);
   const brochureUploaded = isBrochureUploaded(tender);
-  // Steps reopened for correction (orange) or to be checked again (amber); they lock the final submission
+  // Steps reopened for correction (orange) or to be checked again (amber). A step whose turn comes later looks like an open one.
   const corrections = correctionCircles(tender);
+  const corrigendumWaiting = corrigendumMark(tender) === 'WAITING' && !stage.isWon && !stage.isLost;
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '14px', width: '100%' }}>
       {showStageTitle && (
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
           <span style={{ fontSize: '11px', fontWeight: '700', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.5px' }}>
-            Current Stage: <strong style={{ color: stage.statusColor }}>{stage.stageName}</strong>
+            Current Stage: <strong style={{ color: shown.statusColor }}>{shown.stageName}</strong>
           </span>
           <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
             {(brochurePending || brochureUploaded) && (
@@ -70,11 +73,11 @@ export default function WorkflowPipelineStepper({
               fontWeight: '700',
               padding: '2px 8px',
               borderRadius: '10px',
-              backgroundColor: stage.badgeBg,
-              color: stage.statusColor,
-              border: `1px solid ${stage.badgeBorder}`
+              backgroundColor: shown.badgeBg,
+              color: shown.statusColor,
+              border: `1px solid ${shown.badgeBorder}`
             }}>
-              {stage.shortStage}
+              {shown.shortStage}
             </span>
           </div>
         </div>
@@ -98,7 +101,7 @@ export default function WorkflowPipelineStepper({
           position: 'absolute',
           top: '12px',
           left: '16px',
-          width: `${stage.progressPercent}%`,
+          width: `${shown.progressPercent}%`,
           height: '2px',
           backgroundColor: stage.isWon ? '#10b981' : stage.isLost ? '#ef4444' : 'var(--primary)',
           zIndex: 0,
@@ -106,12 +109,12 @@ export default function WorkflowPipelineStepper({
         }} />
 
         {PIPELINE_STEPS.map((step, idx) => {
-          const isDone = stage.stepCompleted[idx];
-          const isCurrent = stage.currentStepIndex === idx && !stage.isWon && !stage.isLost;
+          const isCurrent = shown.currentStepIndex === idx && !stage.isWon && !stage.isLost;
           const isDualTrackStep = step.num === 5;
           const isSubmitStep = step.num === 6;
           const correction = corrections.get(step.num);
-          const look = correction ? CORRECTION_LOOK[correction] : null;
+          const isDone = stage.stepCompleted[idx] && !correction;
+          const look = correction && correction !== 'QUEUED' ? CORRECTION_LOOK[correction] : null;
 
           return (
             <div key={step.num} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', zIndex: 1, minWidth: '44px' }}>
@@ -130,7 +133,7 @@ export default function WorkflowPipelineStepper({
                 boxShadow: isCurrent ? '0 0 10px rgba(99, 102, 241, 0.45)' : undefined,
                 transition: 'all 0.2s ease'
               }}>
-                {look ? (correction === 'RECHECK' ? '!' : '↺') : isDone ? '✓' : isSubmitStep && (!stage.canFinalSubmit || corrections.size > 0) ? <Lock size={11} /> : step.num}
+                {look ? step.num : isDone ? '✓' : isSubmitStep && (!stage.canFinalSubmit || corrections.size > 0 || corrigendumWaiting) ? <Lock size={11} /> : step.num}
               </div>
               <span style={{
                 fontSize: '9.5px',
@@ -142,16 +145,13 @@ export default function WorkflowPipelineStepper({
               }}>
                 {step.short}
               </span>
-              {look && (
-                <span style={{ fontSize: '9px', fontWeight: 700, color: look.color, whiteSpace: 'nowrap' }}>{look.label}</span>
-              )}
             </div>
           );
         })}
       </div>
 
       {/* Dual Track Split Pill Indicator (When in Step 5 or Step 6) */}
-      {(stage.currentStepIndex === 4 || stage.currentStepIndex === 5) && !stage.isWon && !stage.isLost && (
+      {(shown.currentStepIndex === 4 || shown.currentStepIndex === 5) && !stage.isWon && !stage.isLost && (
         <div style={{
           display: 'flex',
           gap: '8px',
@@ -187,23 +187,8 @@ export default function WorkflowPipelineStepper({
         </div>
       )}
 
-      {/* Open corrections come before the usual next action */}
-      {showActionBanner && corrections.size > 0 && (
-        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', padding: '12px 16px', borderRadius: '10px', background: 'rgba(249, 115, 22, 0.08)', border: '1px solid rgba(249, 115, 22, 0.35)', marginTop: '2px' }}>
-          <AlertCircle size={18} color="#f97316" style={{ flexShrink: 0 }} />
-          <div style={{ display: 'flex', flexDirection: 'column' }}>
-            <span style={{ fontSize: '13px', fontWeight: '700', color: 'var(--text-primary)' }}>
-              {PIPELINE_STEPS.filter(s => corrections.has(s.num)).map(s => `${s.short}: ${CORRECTION_LOOK[corrections.get(s.num)!].label.toLowerCase()}`).join(' · ')}
-            </span>
-            <span style={{ fontSize: '11.5px', color: 'var(--text-muted)', marginTop: '2px' }}>
-              Final submission is locked until no step is orange or amber. All other work is kept.
-            </span>
-          </div>
-        </div>
-      )}
-
       {/* Action / Blocker Callout Banner */}
-      {showActionBanner && corrections.size === 0 && (
+      {showActionBanner && (
         <div style={{
           display: 'flex',
           justifyContent: 'space-between',
@@ -212,24 +197,24 @@ export default function WorkflowPipelineStepper({
           gap: '12px',
           padding: '12px 16px',
           borderRadius: '10px',
-          background: stage.badgeBg,
-          border: `1px solid ${stage.badgeBorder}`,
+          background: shown.badgeBg,
+          border: `1px solid ${shown.badgeBorder}`,
           marginTop: '2px'
         }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: '220px', flex: 1 }}>
             {stage.isWon ? (
-              <CheckCircle2 size={18} color={stage.statusColor} />
-            ) : stage.needsAction ? (
-              <AlertCircle size={18} color={stage.statusColor} />
+              <CheckCircle2 size={18} color={shown.statusColor} />
+            ) : shown.needsAction ? (
+              <AlertCircle size={18} color={shown.statusColor} />
             ) : (
-              <Clock size={18} color={stage.statusColor} />
+              <Clock size={18} color={shown.statusColor} />
             )}
             <div style={{ display: 'flex', flexDirection: 'column' }}>
               <span style={{ fontSize: '13px', fontWeight: '700', color: 'var(--text-primary)' }}>
-                {stage.actionTitle}
+                {shown.actionTitle}
               </span>
               <span style={{ fontSize: '11.5px', color: 'var(--text-muted)', marginTop: '2px' }}>
-                {stage.actionDesc}
+                {shown.actionDesc}
               </span>
             </div>
           </div>

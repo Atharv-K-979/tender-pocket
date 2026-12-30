@@ -122,6 +122,48 @@ public class ExcelSpecificationUploadTest {
         }
     }
 
+    /** Generates while the tender is changed by someone else; returns the answer and the tender as it was saved. */
+    private Map.Entry<ResponseEntity<?>, Tender> generateWhile(java.util.function.Consumer<Tender> change) throws Exception {
+        String id = "test-changed-meanwhile-" + UUID.randomUUID();
+        Tender atStart = createMockTender(id, "Medical Imaging System");
+        atStart.setBidQty(5);
+        atStart.setDueDate("2027-01-04 13:00:00");
+        Tender now = new Tender();
+        org.springframework.beans.BeanUtils.copyProperties(atStart, now);
+        change.accept(now);
+        when(tenderRepository.findById(id)).thenReturn(Optional.of(atStart), Optional.of(now));
+        byte[] xlsx = createSyntheticXlsx(Map.of("Specs", List.of(
+                List.of("S.No", "Parameter", "Specification"),
+                List.of(1, "Detector", "Flat panel detector with at least 3 megapixels"),
+                List.of(2, "Warranty", "Comprehensive warranty of 3 years"))));
+        ResponseEntity<?> answer = controller.uploadTechSpec("Tender Executive", "executive", id,
+                new MockMultipartFile("file", "specs.xlsx", null, xlsx), "MRI-1", null, null, null, null, null, null, null, null);
+        var saved = org.mockito.ArgumentCaptor.forClass(Tender.class);
+        verify(tenderRepository).save(saved.capture());
+        return Map.entry(answer, saved.getValue());
+    }
+
+    @Test
+    void anEndDateThatArrivesWhileGeneratingIsKept() throws Exception {
+        var result = generateWhile(t -> { t.setDueDate("2027-01-13 13:00:00"); t.setNotes("changed meanwhile"); });
+
+        assertEquals(200, result.getKey().getStatusCode().value());
+        assertEquals("2027-01-13 13:00:00", result.getValue().getDueDate());
+        assertEquals("changed meanwhile", result.getValue().getNotes());
+        assertEquals("Generated", result.getValue().getSpecVerificationStatus());
+        assertEquals("MRI-1", result.getValue().getOfferedModel());
+        assertTrue(result.getValue().getDownloadedDocs().contains("Combined_Technical_Data_Sheet.pdf"));
+    }
+
+    @Test
+    void aQuantityChangedWhileGeneratingNeedsANewSpecification() throws Exception {
+        var result = generateWhile(t -> t.setBidQty(9));
+
+        assertEquals(409, result.getKey().getStatusCode().value());
+        assertEquals(9, result.getValue().getBidQty());
+        assertNull(result.getValue().getSpecVerificationStatus());
+    }
+
     @Test
     void validXlsxUploadSucceedsAndGeneratesSpecifications() throws Exception {
         String id = "test-xlsx-upload-" + UUID.randomUUID();

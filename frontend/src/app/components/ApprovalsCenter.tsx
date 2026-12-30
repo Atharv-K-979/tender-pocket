@@ -25,10 +25,13 @@ import {
   Send,
   Award,
   Ban,
-  RotateCcw
+  RotateCcw,
+  FileWarning
 } from 'lucide-react';
 import CancelRequestCard, { type CancelRequestItem } from './CancelRequestCard';
 import CorrectionCard from './CorrectionCard';
+import { CorrigendumCard } from './Corrigendum';
+import type { WaitingCorrigendum } from '@/lib/corrigenda';
 import type { WaitingCorrection } from '@/lib/corrections';
 import { canReviewAssignment, canonicalRole } from '@/lib/workflowAuthorization';
 
@@ -113,6 +116,12 @@ interface Props {
   showToast: (message: string, type: 'success' | 'error') => void;
 }
 
+/** Documents are opened in a new tab, which sends no Authorization header. */
+function corrigendumDocUrl(path: string): string {
+  const token = typeof window !== 'undefined' ? localStorage.getItem('token') : null;
+  return token ? `${path}?token=${encodeURIComponent(token)}` : path;
+}
+
 // ── Chronological 7-Step Workflow Stage Configuration ─────────────────────────
 
 const PENDING_STAGE_CONFIG: Record<string, { label: string; icon: React.ReactNode }> = {
@@ -126,6 +135,7 @@ const PENDING_STAGE_CONFIG: Record<string, { label: string; icon: React.ReactNod
   WIN_LOSS_PENDING:   { label: 'Outcome Evaluation',       icon: <Award size={14} /> },         // Step 7
   CANCELLATION:       { label: 'Skip Requests',    icon: <Ban size={14} /> },           // Any step
   CORRECTION:         { label: 'Corrections',              icon: <RotateCcw size={14} /> },     // Reopened steps
+  CORRIGENDUM:        { label: 'Corrigendum',              icon: <FileWarning size={14} /> },   // Reopen or continue
 };
 
 const HISTORY_STAGE_CONFIG: Record<string, { label: string; icon: React.ReactNode }> = {
@@ -182,6 +192,7 @@ function getRoleStageCards(role: string): { key: string; label: string }[] {
       { key: 'WIN_LOSS_PENDING', label: 'Outcome Evaluation' },
       { key: 'CANCELLATION', label: 'Skip Requests' },
       { key: 'CORRECTION', label: 'Corrections' },
+      { key: 'CORRIGENDUM', label: 'Corrigendum' },
     ];
   }
   // Admin & fallback: full chronological pipeline
@@ -196,6 +207,7 @@ function getRoleStageCards(role: string): { key: string; label: string }[] {
     { key: 'WIN_LOSS_PENDING', label: 'Outcome Evaluation' },
     { key: 'CANCELLATION', label: 'Skip Requests' },
     { key: 'CORRECTION', label: 'Corrections' },
+    { key: 'CORRIGENDUM', label: 'Corrigendum' },
   ];
 }
 
@@ -208,11 +220,11 @@ function getRolePillKeys(role: string, isHistory: boolean): string[] {
     return ['ALL', 'TPC_PRICING'];
   }
   if (canonical === 'MIS Team') {
-    return ['ALL', 'PAYMENT_APPROVAL', 'MIS_PRICING', 'DOC_VERIFICATION', 'SUBMISSION_PENDING', 'WIN_LOSS_PENDING', 'CANCELLATION', 'CORRECTION'];
+    return ['ALL', 'PAYMENT_APPROVAL', 'MIS_PRICING', 'DOC_VERIFICATION', 'SUBMISSION_PENDING', 'WIN_LOSS_PENDING', 'CANCELLATION', 'CORRECTION', 'CORRIGENDUM'];
   }
   const keys = ['ALL', 'SPEC_CLEARANCE', 'PAYMENT_APPROVAL', 'TPC_PRICING', 'MIS_PRICING', 'DOC_VERIFICATION', 'SUBMISSION_PENDING', 'WIN_LOSS_PENDING', 'CANCELLATION'];
-  // Finished corrections are shown on their tender, not in the approvals history.
-  return isHistory ? keys : [...keys, 'CORRECTION'];
+  // Finished corrections and answered corrigenda are shown on their tender, not in the approvals history.
+  return isHistory ? keys : [...keys, 'CORRECTION', 'CORRIGENDUM'];
 }
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
@@ -306,6 +318,8 @@ export default function ApprovalsCenter({ currentUser, fetchWithAuth, onCountsCh
   const [cancelItems, setCancelItems] = useState<CancelRequestItem[]>([]);
   // Corrected steps waiting for this user's check (queue CORRECTION); they are checked on the tender page.
   const [correctionItems, setCorrectionItems] = useState<WaitingCorrection[]>([]);
+  // Tenders whose corrigendum MIS Team or Admin have to answer (queue CORRIGENDUM).
+  const [corrigendumItems, setCorrigendumItems] = useState<WaitingCorrigendum[]>([]);
   const [counts, setCounts] = useState<ApprovalCounts>({});
   const [pendingStageCounts, setPendingStageCounts] = useState<ApprovalCounts>({});
   const [historyStageCounts, setHistoryStageCounts] = useState<ApprovalCounts>({});
@@ -456,6 +470,23 @@ export default function ApprovalsCenter({ currentUser, fetchWithAuth, onCountsCh
     }
   }, [isAdmin, isMis, isClearance, getJsonShared]);
 
+  const loadCorrigenda = useCallback(async (
+    stage: string, searchTerm: string, tab: 'PENDING' | 'HISTORY', team: string, requester: string
+  ): Promise<WaitingCorrigendum[]> => {
+    if (!(isAdmin || isMis) || (stage !== 'ALL' && stage !== 'CORRIGENDUM')) return [];
+    if (tab === 'HISTORY' || (team !== 'ALL' && team !== 'misteam')) return [];
+    try {
+      const data = await getJsonShared('/api/tenders/corrigenda');
+      const list: WaitingCorrigendum[] = data?.success && Array.isArray(data.tenders) ? data.tenders : [];
+      const words = searchTerm.trim().toLowerCase();
+      return list.filter(c =>
+        (requester === 'ALL' || (c.request?.requestedBy || '').toLowerCase() === requester.toLowerCase())
+        && (!words || [c.tenderId, c.tenderTitle, c.tenderRefNo, c.tenderAuthority].some(v => (v || '').toLowerCase().includes(words))));
+    } catch {
+      return [];
+    }
+  }, [isAdmin, isMis, getJsonShared]);
+
   const fetchApprovals = useCallback(async (
     stageToFetch?: string,
     searchTerm?: string,
@@ -497,17 +528,19 @@ export default function ApprovalsCenter({ currentUser, fetchWithAuth, onCountsCh
       params.set('limit', String(limit));
       params.set('page', '0');
       const seq = ++listSeqRef.current;
-      const onlyOwnQueue = currentStage === 'CANCELLATION' || currentStage === 'CORRECTION';
-      const [data, cancellations, corrections] = await Promise.all([
+      const onlyOwnQueue = ['CANCELLATION', 'CORRECTION', 'CORRIGENDUM'].includes(currentStage);
+      const [data, cancellations, corrections, corrigenda] = await Promise.all([
         onlyOwnQueue
           ? Promise.resolve({ success: true, approvals: [], hasMore: false, total: 0 })
           : getJsonShared(`/api/approvals/pending?${params.toString()}`),
         loadCancellations(currentStage, currentSearch, tab, histFilter, currentTeam, currentRole),
-        loadCorrections(currentStage, currentSearch, tab, currentTeam, currentRole)
+        loadCorrections(currentStage, currentSearch, tab, currentTeam, currentRole),
+        loadCorrigenda(currentStage, currentSearch, tab, currentTeam, currentRole)
       ]);
       if (seq !== listSeqRef.current) return; // a newer list request was sent meanwhile
       setCancelItems(cancellations);
       setCorrectionItems(corrections);
+      setCorrigendumItems(corrigenda);
       if (data.success) {
         const rawList = Array.isArray(data.approvals) ? data.approvals : [];
         setApprovals(rawList.map(normalizeApproval));
@@ -524,7 +557,7 @@ export default function ApprovalsCenter({ currentUser, fetchWithAuth, onCountsCh
       setLoading(false);
       setRefreshing(false);
     }
-  }, [activeStage, search, adminTab, historyStatusFilter, selectedTeam, selectedRole, isAdmin, loadCancellations, loadCorrections]);
+  }, [activeStage, search, adminTab, historyStatusFilter, selectedTeam, selectedRole, isAdmin, loadCancellations, loadCorrections, loadCorrigenda]);
 
   useEffect(() => {
     fetchCounts();
@@ -1493,7 +1526,7 @@ export default function ApprovalsCenter({ currentUser, fetchWithAuth, onCountsCh
           <Loader2 size={32} className="spin" style={{ marginBottom: '12px' }} />
           <div>Loading approval requests...</div>
         </div>
-      ) : approvals.length === 0 && cancelItems.length === 0 && correctionItems.length === 0 ? (
+      ) : approvals.length === 0 && cancelItems.length === 0 && correctionItems.length === 0 && corrigendumItems.length === 0 ? (
         <div style={{
           textAlign: 'center', padding: '60px', color: 'var(--text-muted)',
           background: 'var(--bg-card, rgba(15, 23, 42, 0.45))', borderRadius: '12px', border: '1px solid var(--border-color)'
@@ -1544,6 +1577,19 @@ export default function ApprovalsCenter({ currentUser, fetchWithAuth, onCountsCh
         </div>
       ) : (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+          {corrigendumItems.map(item => (
+            <CorrigendumCard
+              key={`corrigendum-${item.tenderId}`}
+              item={item}
+              fetchWithAuth={fetchWithAuth}
+              showToast={showToast}
+              getDocUrl={corrigendumDocUrl}
+              onChanged={() => {
+                fetchCounts(adminTab);
+                fetchApprovals(activeStage, search, adminTab, historyStatusFilter, selectedTeam, selectedRole, false);
+              }}
+            />
+          ))}
           {correctionItems.map(item => <CorrectionCard key={`correction-${item.id}`} item={item} />)}
           {cancelItems.map(item => (
             <CancelRequestCard

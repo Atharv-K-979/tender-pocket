@@ -37,7 +37,12 @@ public class ActivityLog {
         this.action = action;
         this.tenderId = tenderId;
         this.timestamp = timestamp;
-        this.details = details;
+        this.details = shorten(details);
+    }
+
+    /** The column holds 255 characters: a longer text is cut, because otherwise the whole line is lost. */
+    private static String shorten(String text) {
+        return text != null && text.length() > 255 ? text.substring(0, 252) + "..." : text;
     }
 
     public Long getId() {
@@ -93,6 +98,6 @@ public class ActivityLog {
     }
 
     public void setDetails(String details) {
-        this.details = details;
+        this.details = shorten(details);
     }
 }

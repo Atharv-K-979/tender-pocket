@@ -235,6 +235,20 @@ public class AnalyticsControllerTest {
     }
 
     @Test
+    void tendersWithACorrigendumAreCountedWhateverTheirStatus() {
+        Tender open = tender("T1", "Participating", day(10) + " 10:00:00", "exec1");
+        open.setCorrigendumRemark("Yes");
+        Tender unassigned = tender("T2", "Issued", day(10) + " 10:00:00", null);
+        unassigned.setCorrigendumRemark("Yes");
+        Tender without = tender("T3", "Issued", day(10) + " 10:00:00", "exec1");
+        without.setCorrigendumRemark("No");
+        listHolds(open, unassigned, without, tender("T4", "Issued", day(10) + " 10:00:00", null));
+
+        assertEquals(2, metricsFor("admin1", "Admin").get("corrigendumCount"));
+        assertEquals(1, metricsFor("exec1", "Tender Executive").get("corrigendumCount"));
+    }
+
+    @Test
     void theClearanceViewSelectsTheSameTendersAsItsQueryDid() {
         Tender ownName = tender("T1", "Participating", day(10) + " 10:00:00", "exec1");
         ownName.setAssignedMisMemberSpec("Clearance1");

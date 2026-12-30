@@ -1,9 +1,11 @@
 /** "Reopen for correction": what the server tells the pages about reopened steps. */
 
+import type { Corrigendum } from './corrigenda';
+
 export type CorrectionStepName =
   'ASSIGNMENT' | 'TECH_SPEC' | 'BID_DOCS' | 'EMD' | 'PRICING' | 'DOC_CHECK' | 'SUBMISSION' | 'OUTCOME';
 
-export type CorrectionState = 'CORRECTING' | 'CHECKING' | 'RECHECK';
+export type CorrectionState = 'CORRECTING' | 'CHECKING' | 'RECHECK' | 'QUEUED';
 
 export interface CorrectionInfo {
   id: number;
@@ -49,6 +51,10 @@ export interface CorrectionStepView {
     canConfirm: boolean;
     canUpdate: boolean;
     waitsForOthers: boolean;
+    /** The corrigenda for which the tender was reopened from step 1. */
+    corrigenda: Corrigendum[];
+    /** After a reopen from step 1: the earlier step that has to be finished first. */
+    waitsFor: string | null;
   };
 }
 
@@ -80,7 +86,8 @@ const AMBER = '#eab308';
 export const CORRECTION_LOOK: Record<CorrectionState, { label: string; color: string }> = {
   CORRECTING: { label: 'Being corrected', color: ORANGE },
   CHECKING: { label: 'Being checked', color: ORANGE },
-  RECHECK: { label: 'Check again', color: AMBER }
+  RECHECK: { label: 'Check again', color: AMBER },
+  QUEUED: { label: 'Check later', color: '#a8a29e' }
 };
 
 /** The marks of tenders.correction_steps ("EMD:CORRECTING,PRICING:RECHECK") by circle number. */
@@ -90,10 +97,17 @@ export function correctionCircles(tender: { correction_steps?: string | null } |
     const [step, state] = mark.split(':') as [CorrectionStepName, CorrectionState];
     const circle = CIRCLE_OF_STEP[step];
     if (!circle || !CORRECTION_LOOK[state]) continue;
-    // Step 5 has two tracks: being corrected is shown before "check again".
-    if (!circles.has(circle) || circles.get(circle) === 'RECHECK') circles.set(circle, state);
+    // Step 5 has two tracks: being corrected is shown before "check again", and that before "check later".
+    const shown = circles.get(circle);
+    if (!shown || shown === 'QUEUED' || (shown === 'RECHECK' && state !== 'QUEUED')) circles.set(circle, state);
   }
   return circles;
+}
+
+/** MIS has to check the documents again, or the executive prepares them again while they are with MIS. */
+export function isDocumentCheckReopened(tender: { correction_steps?: string | null; verification_status?: string | null }): boolean {
+  const steps = tender.correction_steps || '';
+  return steps.includes('DOC_CHECK:') || (steps.includes('BID_DOCS:') && tender.verification_status === 'Pending');
 }
 
 /** "5 days 3 hours", or "" when the due date is unknown or has passed. */

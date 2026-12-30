@@ -152,7 +152,8 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
 
       // Brochure documents and discussion attachments exist only when a team uploaded them.
       // A missing one was deleted or replaced: never fetch a GeM / Tender247 document in its place.
-      if (/^(brochure|discussion_)/i.test(path.basename(filenameStr))) {
+      // A corrigendum that is missing must not be answered with the bid document either.
+      if (/^(brochure|discussion_|corrigendum_)/i.test(path.basename(filenameStr))) {
         return Response.json({ success: false, error: 'Document file is not available on site.' }, { status: 404 });
       }
 

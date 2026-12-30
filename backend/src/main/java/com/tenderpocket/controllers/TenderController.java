@@ -55,6 +55,9 @@ public class TenderController {
     @Autowired(required = false)
     private com.tenderpocket.services.TenderCorrectionService correctionService;
 
+    @Autowired(required = false)
+    private com.tenderpocket.services.TenderCorrigendumService corrigendumService;
+
     @Autowired
     private com.tenderpocket.cache.TenderListSnapshot tenderListSnapshot;
 
@@ -94,6 +97,9 @@ public class TenderController {
 
     @Autowired(required = false)
     private WorkflowSyncService workflowSyncService;
+
+    @jakarta.persistence.PersistenceContext
+    private jakarta.persistence.EntityManager entityManager;
 
     public void setProductCatalogueService(com.tenderpocket.services.ProductCatalogueService productCatalogueService) {
         this.productCatalogueService = productCatalogueService;
@@ -737,7 +743,8 @@ public class TenderController {
     }
 
     /** "Corrigendum Alerts Only" in the Tender Repository: a corrigendum flag, or a note mentioning one. */
-    private static boolean isCorrigendumAlert(Tender t) {
+    /** What "Corrigendum Alerts Only" lists and the Corrigenda card of the dashboard counts. */
+    static boolean isCorrigendumAlert(Tender t) {
         return "Yes".equals(t.getCorrigendumRemark())
                 || (t.getNotes() != null && t.getNotes().toLowerCase(Locale.ROOT).contains("corrigendum"));
     }
@@ -1473,8 +1480,10 @@ public class TenderController {
         doc.put("local_path", "/documents/" + id + "/" + fileName);
         doc.put("created_date", LocalDate.now().toString());
         doc.put("uploaded_by", username);
-        docsList.add(doc);
         try {
+            tender = latest(tender);
+            docsList = readDocsList(tender);
+            docsList.add(doc);
             tender.setDownloadedDocs(mapper.writeValueAsString(docsList));
         } catch (Exception e) {
             return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body(Map.of("success", false,
@@ -1787,8 +1796,10 @@ public class TenderController {
             doc.put("source", "brochure");
             added.add(doc);
         }
-        docsList.addAll(added);
         try {
+            tender = latest(tender);
+            docsList = readDocsList(tender);
+            docsList.addAll(added);
             tender.setDownloadedDocs(mapper.writeValueAsString(docsList));
         } catch (Exception e) {
             for (String s : stored) deleteStoredDocument(id, s);
@@ -1875,6 +1886,19 @@ public class TenderController {
             } catch (Exception e) {
                 return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body(Map.of("success", false,
                         "error", "Failed to save '" + u.originalName() + "': " + e.getMessage()));
+            }
+            try {
+                tender = latest(tender);
+                docsList = readDocsList(tender);
+            } catch (Exception e) {
+                deleteStoredDocument(id, newFileName);
+                return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of("success", false,
+                        "error", "This tender's document list could not be read, so the change was stopped to avoid losing it."));
+            }
+            doc = docsList.stream().filter(d -> oldFileName.equalsIgnoreCase(String.valueOf(d.get("filename")))).findFirst().orElse(null);
+            if (doc == null) {
+                deleteStoredDocument(id, newFileName);
+                return ResponseEntity.status(HttpStatus.NOT_FOUND).body(Map.of("success", false, "error", "Brochure document not found."));
             }
             doc.put("filename", newFileName);
             doc.put("local_path", "/documents/" + id + "/" + newFileName + "?v=" + System.currentTimeMillis());
@@ -2016,7 +2040,9 @@ public class TenderController {
             boolean locked = "Approved".equals(tender.getVerificationStatus())
                     || ("Pending".equals(tender.getVerificationStatus())
                         && com.tenderpocket.utils.TenderDocumentChecklist.isComplete(tender.getDocumentChecklist()));
-            if (locked) {
+            // After a reopen it can be corrected until MIS confirms the documents again.
+            boolean reopened = locked && isDocumentCheckReopened(tender);
+            if (locked && !reopened) {
                 return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of("success", false,
                         "error", "The document checklist cannot be changed while the documents are with the MIS Team or after they are approved."));
             }
@@ -2025,6 +2051,11 @@ public class TenderController {
                         body.containsKey("document_checklist") ? body.get("document_checklist") : body.get("documentChecklist"));
             } catch (IllegalArgumentException e) {
                 return ResponseEntity.badRequest().body(Map.of("success", false, "error", e.getMessage()));
+            }
+            // MIS already has or approved these documents, so no answer may go missing.
+            if (reopened && !com.tenderpocket.utils.TenderDocumentChecklist.isComplete(newDocumentChecklist)) {
+                return ResponseEntity.badRequest().body(Map.of("success", false,
+                        "error", com.tenderpocket.utils.TenderDocumentChecklist.notCompleteMessage(newDocumentChecklist)));
             }
         }
         if ("Approved".equals(requestedVerStatus) && !com.tenderpocket.utils.TenderDocumentChecklist.isComplete(tender.getDocumentChecklist())) {
@@ -2686,40 +2717,6 @@ public class TenderController {
             }
         }
 
-        if (body.containsKey("current_stage") || body.containsKey("currentStage")) {
-            String val = (String) (body.containsKey("current_stage") ? body.get("current_stage") : body.get("currentStage"));
-            if (val != null && !val.isBlank()) {
-                tender.setCurrentStage(val.trim());
-                logDetails.add("current stage updated to '" + val + "'");
-            }
-        }
-
-        if (body.containsKey("tpc_purchase_price") || body.containsKey("tpcPurchasePrice")) {
-            Object rawVal = body.containsKey("tpc_purchase_price") ? body.get("tpc_purchase_price") : body.get("tpcPurchasePrice");
-            if (rawVal != null) {
-                try {
-                    double p = Double.parseDouble(rawVal.toString().trim());
-                    if (Double.isFinite(p) && p > 0) {
-                        tender.setTpcPurchasePrice(p);
-                        logDetails.add("TPC purchase price updated to " + p);
-                    }
-                } catch (NumberFormatException ignored) {}
-            }
-        }
-
-        if (body.containsKey("mis_final_price") || body.containsKey("misFinalPrice")) {
-            Object rawVal = body.containsKey("mis_final_price") ? body.get("mis_final_price") : body.get("misFinalPrice");
-            if (rawVal != null) {
-                try {
-                    double p = Double.parseDouble(rawVal.toString().trim());
-                    if (Double.isFinite(p) && p > 0) {
-                        tender.setMisFinalPrice(p);
-                        logDetails.add("MIS final price updated to " + p);
-                    }
-                } catch (NumberFormatException ignored) {}
-            }
-        }
-
         tender.setAiDetailsSummary(null);
         tender.setAiHistorySummary(null);
         tenderRepository.save(tender);
@@ -2763,6 +2760,7 @@ public class TenderController {
         tenderRepository.deleteById(id);
         tenderProductService.deleteFor(id);
         if (correctionService != null) correctionService.deleteFor(id);
+        if (corrigendumService != null) corrigendumService.deleteFor(id);
 
         // Audit Log
         ActivityLog log = new ActivityLog(
@@ -2830,6 +2828,7 @@ public class TenderController {
                     Map.of("name", "Generated Bid Documents (PDF)", "filename", pdfFileName, "local_path", pdfDownloadUrl, "created_date", createdDate),
                     Map.of("name", "Generated Bid Documents (Word DOCX)", "filename", docFileName, "local_path", docDownloadUrl, "created_date", createdDate)
             );
+            tender = latest(tender);
             tender.setDownloadedDocs(appendOrUpdateDownloadedDocs(tender.getDownloadedDocs(), newDocs));
             boolean emdExempt = (tender.getEmd() != null && tender.getEmd() == 0.0)
                     || Boolean.FALSE.equals(tender.getEmdApplicable())
@@ -2907,6 +2906,12 @@ public class TenderController {
         if (tender == null || tender.getDownloadedDocs() == null) return false;
         String docs = tender.getDownloadedDocs().toLowerCase();
         return docs.contains("technical specification") || docs.contains("tech_spec") || docs.contains("uploaded pdf");
+    }
+
+    /** MIS has to check the documents again, or the executive prepares them again while they are with MIS. */
+    private static boolean isDocumentCheckReopened(Tender tender) {
+        String steps = Objects.toString(tender.getCorrectionSteps(), "");
+        return steps.contains("DOC_CHECK:") || (steps.contains("BID_DOCS:") && "Pending".equals(tender.getVerificationStatus()));
     }
 
     private boolean isBidDocsProvided(Tender tender) {
@@ -3106,16 +3111,7 @@ public class TenderController {
             complianceProgressService.update(id, "UPLOADED",
                     "Upload saved. Inspecting " + originalFilename + ".", 3, 0, 0, 0);
 
-            // Save offeredModel on Tender entity if passed
-            if (offeredModel != null && !offeredModel.trim().isEmpty()) {
-                tender.setOfferedModel(offeredModel.trim());
-            }
-            if (effectiveSelectedModelId != null) {
-                tender.setSelectedModelId(effectiveSelectedModelId);
-            }
-            if (effectiveScheduleModels != null && !effectiveScheduleModels.isBlank()) {
-                tender.setScheduleProductModels(effectiveScheduleModels);
-            }
+            setOfferedModels(tender, offeredModel, effectiveSelectedModelId, effectiveScheduleModels);
 
             // 2. Build data map for header & reference details
             Map<String, String> data = new java.util.HashMap<>();
@@ -3186,7 +3182,8 @@ public class TenderController {
 
             if (AISpecificationIntelligenceService.isCompletedEmpty(extractedClauses)) {
                 String message = "No products found with applicable compliance requirements.";
-                if (correcting) tender = latestForCorrection(tender);
+                tender = latest(tender);
+                setOfferedModels(tender, offeredModel, effectiveSelectedModelId, effectiveScheduleModels);
                 tender.setDownloadedDocs(appendOrUpdateDownloadedDocs(tender.getDownloadedDocs(),
                         List.of(Map.of("name", "Uploaded Input (" + originalFilename + ")", "filename", savedFilename,
                                 "local_path", inputDownloadUrl, "created_date", LocalDate.now().toString()))));
@@ -3278,12 +3275,17 @@ public class TenderController {
             }
             conversionMetrics.endRendering();
 
+            tender = latest(tender);
+            setOfferedModels(tender, offeredModel, effectiveSelectedModelId, effectiveScheduleModels);
+            boolean outdated = false;
             if (correcting) {
-                tender = latestForCorrection(tender);
                 tender.setDownloadedDocs(appendOrUpdateDownloadedDocs(withoutClearanceMarks(tender.getDownloadedDocs()), newDocs));
             } else {
                 tender.setDownloadedDocs(appendOrUpdateDownloadedDocs(tender.getDownloadedDocs(), newDocs));
-                tender.setSpecVerificationStatus("Generated");
+                // The product or quantity was changed meanwhile: this sheet is already the old one.
+                outdated = !namesAndQuantities(productLines).equals(
+                        namesAndQuantities(tenderProductService.linesOrDefault(tender, offeredModel)));
+                tender.setSpecVerificationStatus(outdated ? null : "Generated");
             }
             complianceProgressService.update(id, "SAVING",
                     "Saving output files and document links.", 97, 0, 0, extractedClauses.size());
@@ -3304,6 +3306,12 @@ public class TenderController {
                     uploadDetails.length() > 255 ? uploadDetails.substring(0, 252) + "..." : uploadDetails
             );
             activityLogRepository.save(log);
+
+            if (outdated) {
+                String message = "The product or quantity was changed while the specification was generated. Please generate it again.";
+                complianceProgressService.fail(id, message);
+                return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of("success", false, "error", message));
+            }
 
             Map<String, Object> response = new java.util.HashMap<>();
             response.put("success", true);
@@ -3341,13 +3349,26 @@ public class TenderController {
         }
     }
 
-    /** The tender as it is now: other steps may have been corrected while the specification was generated. */
-    private Tender latestForCorrection(Tender edited) {
-        Tender latest = tenderRepository.findById(edited.getId()).orElse(edited);
-        latest.setOfferedModel(edited.getOfferedModel());
-        latest.setSelectedModelId(edited.getSelectedModelId());
-        latest.setScheduleProductModels(edited.getScheduleProductModels());
-        return latest;
+    /**
+     * The tender as it is now. Called after slow work (generating, uploading) and before saving, so that a
+     * corrigendum or another user's change of the meantime is not overwritten with the older copy.
+     */
+    private Tender latest(Tender tender) {
+        if (entityManager != null && entityManager.contains(tender)) {
+            entityManager.refresh(tender, jakarta.persistence.LockModeType.PESSIMISTIC_WRITE);
+            return tender;
+        }
+        return tenderRepository.findById(tender.getId()).orElse(tender);
+    }
+
+    private static void setOfferedModels(Tender tender, String offeredModel, Long selectedModelId, String scheduleModels) {
+        if (offeredModel != null && !offeredModel.trim().isEmpty()) tender.setOfferedModel(offeredModel.trim());
+        if (selectedModelId != null) tender.setSelectedModelId(selectedModelId);
+        if (scheduleModels != null && !scheduleModels.isBlank()) tender.setScheduleProductModels(scheduleModels);
+    }
+
+    private static List<String> namesAndQuantities(List<com.tenderpocket.services.TenderProductLines.Line> lines) {
+        return lines.stream().map(line -> line.name() + "|" + line.quantityText()).sorted().toList();
     }
 
     /** A sheet generated again is no longer the file the Clearance Team uploaded. */
@@ -3545,6 +3566,7 @@ public class TenderController {
                     Map.of("name", "Technical Specification Sheet (PDF)", "filename", pdfFileName, "local_path", pdfDownloadUrl, "created_date", createdDate),
                     Map.of("name", "Technical Specification Sheet (Word DOCX)", "filename", docFileName, "local_path", docDownloadUrl, "created_date", createdDate)
             );
+            tender = latest(tender);
             tender.setDownloadedDocs(appendOrUpdateDownloadedDocs(tender.getDownloadedDocs(), newDocs));
             tenderRepository.save(tender);
 
@@ -3942,6 +3964,7 @@ public class TenderController {
             persistDocument(id, fileName, bytes, file.getContentType() != null ? file.getContentType() : "application/pdf");
 
             String docPath = "/documents/" + id + "/" + fileName;
+            tender = latest(tender);
             tender.setEmdReceiptDocPath(docPath);
             tender.setEmdReceiptConfidential(true);
             tenderRepository.save(tender);

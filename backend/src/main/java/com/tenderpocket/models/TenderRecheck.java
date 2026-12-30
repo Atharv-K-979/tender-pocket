@@ -5,8 +5,9 @@ import jakarta.persistence.*;
 import java.time.LocalDateTime;
 
 /**
- * A finished step that used values corrected in an earlier step ("Check again"). Its owner answers it with
- * "Still correct" or by correcting the step too. Final submission waits while one is open.
+ * A finished step to check again: it used values corrected in an earlier step, or the tender was reopened
+ * from step 1 after a corrigendum. Its owner answers it with "Still correct" or by correcting the step too.
+ * Final submission waits while one is open.
  */
 @Entity
 @Table(name = "tender_rechecks", indexes = {
@@ -31,9 +32,13 @@ public class TenderRecheck {
     @Column(name = "step", nullable = false, length = 30)
     private String step;
 
-    /** The correction that changed the values this step used. */
-    @Column(name = "correction_id", nullable = false)
+    /** The correction that changed the values this step used; null when a corrigendum is the cause. */
+    @Column(name = "correction_id")
     private Long correctionId;
+
+    /** The corrigendum because of which the tender was reopened from step 1 (TenderCorrigendum.decisionId). */
+    @Column(name = "corrigendum_id")
+    private Long corrigendumId;
 
     @Column(name = "status", nullable = false, length = 20)
     private String status = OPEN;
@@ -59,6 +64,13 @@ public class TenderRecheck {
         this.createdAt = createdAt;
     }
 
+    /** A step to check again because the tender was reopened from step 1 after a corrigendum. */
+    public static TenderRecheck forCorrigendum(String tenderId, String step, Long corrigendumId, LocalDateTime createdAt) {
+        TenderRecheck recheck = new TenderRecheck(tenderId, step, null, createdAt);
+        recheck.corrigendumId = corrigendumId;
+        return recheck;
+    }
+
     public Long getId() { return id; }
     public void setId(Long id) { this.id = id; }
 
@@ -70,6 +82,9 @@ public class TenderRecheck {
 
     public Long getCorrectionId() { return correctionId; }
     public void setCorrectionId(Long correctionId) { this.correctionId = correctionId; }
+
+    public Long getCorrigendumId() { return corrigendumId; }
+    public void setCorrigendumId(Long corrigendumId) { this.corrigendumId = corrigendumId; }
 
     public String getStatus() { return status; }
     public void setStatus(String status) { this.status = status; }

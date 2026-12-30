@@ -49,7 +49,8 @@ import {
   BookOpen,
   ClipboardCheck,
   Shield,
-  Lock
+  Lock,
+  FileWarning
 } from 'lucide-react';
 import {
   BarChart,
@@ -74,6 +75,7 @@ import StatusDashboard from '@/app/components/StatusDashboard';
 import CompanyDocs from '@/app/components/CompanyDocs';
 import { FolderOpen } from 'lucide-react';
 import WorkflowPipelineStepper from '@/app/components/WorkflowPipelineStepper';
+import { corrigendumMark } from '@/lib/corrigenda';
 import { areBidDocsGenerated, hasWorkingPathSaved } from '@/lib/tenderStatus';
 import { canPerform, canonicalRole, canReviewAssignment, isAuthorizedForEmdReceipt } from '@/lib/workflowAuthorization';
 import { classifyByRefNo, getClassificationDisplay, getClassificationLabel, getSourceBadgeLabel, getSourcePortalLabel } from '@/lib/tenderClassification';
@@ -2052,6 +2054,13 @@ export default function Dashboard() {
     setActiveTab('tenders'); // the list effect loads the Tender Repository with these filters
   };
 
+  // The Corrigenda card opens every tender with a corrigendum: the list's "Corrigendum Alerts Only", any status.
+  const handleCorrigendumCardClick = () => {
+    handleMetricCardClick('');
+    setMisExecutiveFilter('');
+    setCorrigendumFilter(true);
+  };
+
   const dbStatusToPlainEnglish = (status: string): string => {
     if (!status) return 'New';
     switch (status) {
@@ -2764,6 +2773,7 @@ export default function Dashboard() {
   const participatingTenders = analytics?.metrics?.participatingCount || 0;
   const notParticipatingTenders = analytics?.metrics?.notParticipatingCount || 0;
   const skippedTenders = analytics?.metrics?.skippedCount || 0;
+  const corrigendumTenders = analytics?.metrics?.corrigendumCount || 0;
   const lapsedTenders = analytics?.metrics?.lapsedCount || 0;
   
   const t2_3DaysCount = analytics?.metrics?.t2_3DaysCount || 0;
@@ -3427,6 +3437,25 @@ export default function Dashboard() {
                         </section>
                       </div>
 
+                      {/* Corrigenda */}
+                      <div>
+                        <h2 style={{ fontSize: '13px', fontWeight: '700', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '1px', marginBottom: '12px' }}>
+                          Corrigenda
+                        </h2>
+                        <section className="metrics-grid" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))', gap: '16px' }}>
+                          <div className="card metric-card" onClick={handleCorrigendumCardClick} style={{ borderLeft: '3px solid var(--accent-yellow)' }}>
+                            <div className="metric-icon-box" style={{ backgroundColor: 'rgba(245, 158, 11, 0.1)', color: 'var(--accent-yellow)' }}>
+                              <FileWarning size={24} />
+                            </div>
+                            <div className="metric-info">
+                              <h3>Corrigendum Arrived</h3>
+                              <div className="metric-number">{corrigendumTenders}</div>
+                              <div className="metric-trend">Tenders with 1 or more corrigenda</div>
+                            </div>
+                          </div>
+                        </section>
+                      </div>
+
                       {/* Section 3: Outcomes & Submissions */}
                       <div>
                         <h2 style={{ fontSize: '13px', fontWeight: '700', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '1px', marginBottom: '12px' }}>
@@ -3906,6 +3935,11 @@ export default function Dashboard() {
                              })()}
                             {tender.location && <span className="tender-authority">📍 {tender.location}</span>}
                             {tender.ref_no && <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>Organization Tender ID: {tender.ref_no}</span>}
+                            {corrigendumMark(tender) && (
+                              <span style={{ fontSize: '10px', fontWeight: 600, padding: '2px 6px', borderRadius: '6px', color: '#f59e0b', backgroundColor: 'rgba(245, 158, 11, 0.1)', border: '1px solid rgba(245, 158, 11, 0.35)' }}>
+                                {corrigendumMark(tender) === 'WAITING' ? 'Corrigendum: not answered yet' : 'Corrigendum'}
+                              </span>
+                            )}
                           </div>
                           <h4 className="tender-title" title={tender.title}>{tender.product_name_as_per_tender || tender.title}</h4>
                           <div className="tender-details-row">

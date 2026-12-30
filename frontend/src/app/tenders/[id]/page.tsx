@@ -53,7 +53,9 @@ import TenderProductsEditor, {
 import { areBidDocsGenerated, hasWorkingPathSaved, isBrochurePending, isBrochureUploaded } from '@/lib/tenderStatus';
 import { listDocumentVersions, type GeneratedDocKind } from '@/lib/documentVersions';
 import { classifyByRefNo, getClassificationDisplay, getClassificationLabel, getSourceBadgeLabel, getSourcePortalLabel } from '@/lib/tenderClassification';
-import type { CorrectionStepName, CorrectionsView } from '@/lib/corrections';
+import { isDocumentCheckReopened, type CorrectionStepName, type CorrectionsView } from '@/lib/corrections';
+import { CorrigendumAlert, CorrigendumSection } from '@/app/components/Corrigendum';
+import type { CorrigendaView } from '@/lib/corrigenda';
 import { fetchJsonWithEtag, getTenderSummary } from '@/lib/clientCache';
 
 interface Toast {
@@ -368,6 +370,8 @@ export default function TenderDetailPage() {
   const [cancelPanelKey, setCancelPanelKey] = useState(0);
   // Steps reopened for correction, and who may do what with them (see StepCorrection).
   const [corrections, setCorrections] = useState<CorrectionsView | null>(null);
+  // Corrigenda of the tender, and whether this user decides on them (see Corrigendum).
+  const [corrigenda, setCorrigenda] = useState<CorrigendaView | null>(null);
 
   const localEditsRef = useRef<any>({});
   localEditsRef.current = {
@@ -464,6 +468,7 @@ export default function TenderDetailPage() {
     fetchTenderDetails();
     fetchComments(id);
     fetchCorrections();
+    fetchCorrigenda();
     fetchMisTeamMembers();
 
     // Background refresh every 15 s: never two at once, paused while the browser tab is hidden (and
@@ -478,7 +483,7 @@ export default function TenderDetailPage() {
       if (!document.hidden && !running) {
         running = true;
         try {
-          await Promise.all([fetchTenderDetails(true), fetchComments(id, true), fetchCorrections(true)]);
+          await Promise.all([fetchTenderDetails(true), fetchComments(id, true), fetchCorrections(true), fetchCorrigenda(true)]);
         } finally {
           running = false;
         }
@@ -672,6 +677,17 @@ export default function TenderDetailPage() {
       if (result.ok && result.data?.success) setCorrections(result.data);
     } catch (e) {
       console.error('Failed to load corrections:', e);
+    }
+  };
+
+  const fetchCorrigenda = async (onlyIfChanged = false) => {
+    if (!id) return;
+    try {
+      const result = await fetchJsonWithEtag<CorrigendaView>(fetchWithAuth, `/api/tenders/${id}/corrigenda`, responseCacheKey());
+      if (onlyIfChanged && !result.changed) return;
+      if (result.ok && result.data?.success) setCorrigenda(result.data);
+    } catch (e) {
+      console.error('Failed to load corrigenda:', e);
     }
   };
 
@@ -1929,6 +1945,15 @@ export default function TenderDetailPage() {
     </button>
   );
 
+  const corrigendumProps = {
+    tenderId: String(selectedTender?.id || id),
+    view: corrigenda,
+    fetchWithAuth,
+    showToast,
+    getDocUrl: getDocDownloadUrl,
+    onChanged: () => { fetchTenderDetails(true); fetchCorrections(); fetchCorrigenda(); }
+  };
+
   /** "Reopen for correction" of one step, shown in that step's card. */
   const renderCorrection = (step: CorrectionStepName) => (
     <StepCorrection
@@ -1991,8 +2016,11 @@ export default function TenderDetailPage() {
     selectedTender?.status === 'Filed'
   )) || isOutcomeState;
 
-  // Locked while a step is being corrected or has to be checked again.
-  const hasOpenCorrections = Boolean(selectedTender?.correction_steps);
+  // Locked while a corrigendum waits for an answer, a step is being corrected or has to be checked again.
+  const corrigendumWaiting = selectedTender?.corrigendum_state === 'WAITING';
+  const hasOpenCorrections = Boolean(selectedTender?.correction_steps) || corrigendumWaiting;
+  // While step 3 is reopened, its documents are generated with the button of the correction box only.
+  const bidDocsReopened = Boolean(corrections?.steps.find(s => s.step === 'BID_DOCS')?.state);
   const canFinalSubmit = isStep5Complete && !isStep6Complete && !hasOpenCorrections;
 
   const isOperationalRole = currentUser?.role !== 'Specification Team' && currentUser?.role !== 'Clearance Team' && !isBrochureRole;
@@ -2132,6 +2160,8 @@ export default function TenderDetailPage() {
               refreshKey={cancelPanelKey}
               onStateChanged={() => setCancelPanelKey(k => k + 1)}
             />
+
+            <CorrigendumAlert {...corrigendumProps} username={currentUser?.username} />
 
             {/* A skipped tender is view only: every field and button below is disabled; links still open. */}
             <fieldset disabled={isSkippedTender} className="skipped-lock" style={{ border: 0, padding: 0, margin: 0, minWidth: 0, display: 'flex', flexDirection: 'column', gap: '28px', opacity: isSkippedTender ? 0.85 : 1 }}>
@@ -3078,6 +3108,9 @@ export default function TenderDetailPage() {
                   );
                 })()}
               </div>
+
+              {/* Row 4: every corrigendum, newest first */}
+              <CorrigendumSection {...corrigendumProps} />
 
             </div>
 
@@ -4370,7 +4403,7 @@ export default function TenderDetailPage() {
                         >
                           <FileText size={13} /> View PDF Bundle
                         </a>
-                        {canPerform(currentUser?.role, 'generateBids') && !isOutcomeState && selectedTender.spec_verification_status === 'Approved' && (
+                        {!bidDocsReopened && canPerform(currentUser?.role, 'generateBids') && !isOutcomeState && selectedTender.spec_verification_status === 'Approved' && (
                           <button
                             className="btn btn-secondary"
                             style={{ fontSize: '11.5px', padding: '6px 14px', display: 'flex', alignItems: 'center', gap: '6px' }}
@@ -4419,7 +4452,7 @@ export default function TenderDetailPage() {
                       </div>
 
                       {/* Re-generate option */}
-                      {canPerform(currentUser?.role, 'generateBids') && !isStep6Complete && (
+                      {!bidDocsReopened && canPerform(currentUser?.role, 'generateBids') && !isStep6Complete && (
                         <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: '2px' }}>
                           <button
                             className="btn btn-secondary"
@@ -4921,7 +4954,7 @@ export default function TenderDetailPage() {
                   {isStep5Complete ? (
                     <div style={{ background: 'rgba(16, 185, 129, 0.08)', border: '1px solid rgba(16, 185, 129, 0.3)', padding: '10px 14px', borderRadius: '8px', fontSize: '12px', color: '#10b981', display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '18px' }}>
                       <CheckCircle2 size={16} />
-                      <span><strong>Dual Track Complete:</strong> Commercial quote price finalized and all folder documents verified. {hasOpenCorrections ? 'Step 6 (Final Submission) unlocks when the open corrections are finished.' : 'Step 6 (Final Submission) is now unlocked!'}</span>
+                      <span><strong>Dual Track Complete:</strong> Commercial quote price finalized and all folder documents verified. {corrigendumWaiting ? 'Step 6 (Final Submission) unlocks when the corrigendum is answered.' : hasOpenCorrections ? 'Step 6 (Final Submission) unlocks when all steps are finished.' : 'Step 6 (Final Submission) is now unlocked!'}</span>
                     </div>
                   ) : (
                     <div style={{ background: 'rgba(99, 102, 241, 0.05)', border: '1px solid rgba(99, 102, 241, 0.2)', padding: '10px 14px', borderRadius: '8px', fontSize: '12px', color: 'var(--primary-light, #a5b4fc)', display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '18px' }}>
@@ -5407,12 +5440,13 @@ export default function TenderDetailPage() {
 
                       {/* General tender checklist: the Tender Executive marks every document Yes or No before
                           the documents go to the MIS Team. Once it is complete and the documents are with MIS
-                          (or approved), it is read-only. */}
+                          (or approved), it is read-only, except while the document check is reopened. */}
                       <DocumentChecklist
                         stored={selectedTender.document_checklist}
                         canEdit={(currentUser?.role === 'Tender Executive' || currentUser?.role === 'Executive')
-                          && selectedTender.verification_status !== 'Approved'
-                          && !(selectedTender.verification_status === 'Pending' && isChecklistComplete(parseChecklist(selectedTender.document_checklist)))}
+                          && (isDocumentCheckReopened(selectedTender)
+                            || (selectedTender.verification_status !== 'Approved'
+                              && !(selectedTender.verification_status === 'Pending' && isChecklistComplete(parseChecklist(selectedTender.document_checklist)))))}
                         onSave={saveDocumentChecklist}
                         onAnswersChange={(answers) => { docChecklistRef.current = answers; }}
                       />
@@ -5570,7 +5604,7 @@ export default function TenderDetailPage() {
                   {hasOpenCorrections && !isStep6Complete ? (
                     <div style={{ background: 'rgba(249, 115, 22, 0.06)', border: '1px solid rgba(249, 115, 22, 0.3)', padding: '12px 14px', borderRadius: '8px', fontSize: '12px', color: '#f97316', display: 'flex', alignItems: 'center', gap: '8px' }}>
                       <Lock size={14} style={{ flexShrink: 0 }} />
-                      <span><strong>Locked:</strong> {corrections?.submissionLock || 'Final submission is locked until every correction is finished.'}</span>
+                      <span><strong>Locked:</strong> {corrigendumWaiting ? 'Final submission opens when the corrigendum is answered.' : 'Final submission opens when all steps are finished.'}</span>
                     </div>
                   ) : !canFinalSubmit && !isStep6Complete ? (
                     <div style={{

@@ -67,7 +67,9 @@ public class TenderPocketApplication {
                     "ALTER TABLE tenders ALTER COLUMN ai_details_summary TYPE text",
                     "ALTER TABLE tenders ALTER COLUMN ai_history_summary TYPE text",
                     "ALTER TABLE tenders ALTER COLUMN working_path TYPE text",
-                    "ALTER TABLE tenders ALTER COLUMN loss_reason TYPE text"
+                    "ALTER TABLE tenders ALTER COLUMN loss_reason TYPE text",
+                    // A step can also be checked again because of a corrigendum, without a correction
+                    "ALTER TABLE tender_rechecks ALTER COLUMN correction_id DROP NOT NULL"
                 };
 
                 for (String sql : alterStatements) {
