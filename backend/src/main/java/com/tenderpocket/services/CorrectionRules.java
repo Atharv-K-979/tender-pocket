@@ -124,12 +124,15 @@ public final class CorrectionRules {
         return allowed ? null : "Your login cannot reopen this step.";
     }
 
-    /** Reopening never changes who edits a step: the people who fill it in today correct it. */
+    /**
+     * Reopening never changes who edits a step: the people who fill it in today correct it. The one
+     * exception is the assignment, which Admin may also correct (change the executive, products, quantity).
+     */
     public static boolean mayCorrect(Tender t, CorrectionStep step, String role, String username) {
         String canonical = WorkflowPermissions.canonicalRole(role);
         boolean mis = "MIS Team".equals(canonical);
         return switch (step) {
-            case ASSIGNMENT -> mis;
+            case ASSIGNMENT -> mis || "Admin".equals(canonical);
             case TECH_SPEC, BID_DOCS, EMD -> "Tender Executive".equals(canonical) && isAssignedExecutive(t, username);
             case PRICING -> mis ? isAssignee(username, t.getAssignedMisMember())
                     : "TPC Pricing Team".equals(canonical) && positive(t.getTpcPurchasePrice());
